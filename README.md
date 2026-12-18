@@ -70,7 +70,35 @@ read-only and also reports from. The writable one, `PowerSummary.AudibleAlarmCon
 can't be read back. Whether the beeper really changes still needs a power-cut test
 by ear.
 
-**Not yet tested:** the beeper (above), the Task Scheduler method for systems
+**Battery charge (addon 1.3.0, not yet tested on hardware).** The US3000 reports
+0% in the standard HID charge field, on every firmware seen so far; macOS reads 0%
+too. The real charge comes in a vendor report (`0x71`) that the UPS pushes about
+once a second. The bundled driver is now patched to read it (see
+[Battery charge from the vendor report](#battery-charge-from-the-vendor-report)).
+
+What is and isn't confirmed yet:
+
+- **Confirmed** from two captures without load, one on battery and one on mains:
+  the frame layout, the charge byte reading 100% on a full battery, and the pack
+  and cell voltages (the cells add up to the pack in both).
+- **Not confirmed:** that the charge byte actually falls as the battery drains.
+  No drain test with a load has been done, so it has only ever been seen at
+  100%. If it doesn't fall, low battery is still raised on battery by the voltage
+  backstops: pack ≤ 12.0 V, or any cell ≤ 2.9 V. Those limits are informed
+  guesses for four LiFePO4 cells, not measured on this UPS, so under load they
+  may trigger somewhat early or late.
+- **Confirmed:** the interrupt IN endpoint is `0x81`. The UPS has a single HID
+  interface, and on the test NAS every single-interface USB device lists its IN
+  endpoint as `ep_81` in sysfs. If frames ever stop arriving, `battery.charge`
+  stays empty, the driver logs a warning after 10 s, and the companion's health
+  panel shows the battery report as stale.
+- **Not yet driver-tested:** the patched driver has been compiled, linked and
+  option-checked, but not yet run against the UPS.
+
+Until a real power cut has confirmed it, keep DSM's timed safe mode
+(**UPS → Time before DSM enters Safe Mode**) set as a backstop.
+
+**Not yet tested:** the battery charge above (partly), the beeper (above), the Task Scheduler method for systems
 without RR (offline tests only), and a full low-battery shutdown.
 
 | Part | What it is |
@@ -113,7 +141,7 @@ nothing was flashed to the UPS.
 | UPS firmware | The report descriptor (1044 bytes for the TB variant) lists every value the UPS offers, and which ones the host may change | Identifying a unit's variant; knowing which settings are writable |
 | UPS firmware | The JQH build uses USB ID `2b89:3245`; the TB build is `2b89:ffff` | Both IDs are whitelisted |
 | UGOS NUT driver | UGREEN's "TOP HID" subdriver mapping is identical to NUT's MGE subdriver, apart from one default delay | [`subdriver=MGE`](#driver-settings-and-why) |
-| UGOS `ups_tool` | UGOS writes `ignorelb` plus its own `override.battery.charge.low`, and forces a shutdown at ≤5% charge | `ignorelb` with `battery.charge.low=20` |
+| UGOS `ups_tool` | UGOS writes `ignorelb` plus its own `override.battery.charge.low`, and forces a shutdown at ≤5% charge | The UPS's own LB is ignored; LB from the charge, `battery.charge.low=20` |
 | UGOS `ups_tool` | UGOS has a "set voltage" UPS event and handles `output.voltage.nominal`, which points to it setting the UPS's DC output voltage (inferred from the binaries, not observed) | That variable is locked read-only |
 | UGOS udev rules | UGOS labels the two IDs "TOP" and "UC300" | Documentation |
 
@@ -123,7 +151,7 @@ chunks). That flashing protocol was not decoded, and this project never flashes
 the UPS: a failed flash would brick it, and the NAS would lose power with it.
 
 No UGREEN firmware, code or files are included in this repository or its
-releases. Everything shipped is either original code or unmodified Network UPS
+releases. Everything shipped is either original code or Network UPS
 Tools.
 
 ## Why an addon is needed
@@ -133,7 +161,8 @@ has no matching subdriver for its vendor ID (`2b89`), and it has no `subdriver`
 option to force one. DSM also only starts its UPS service for USB IDs on its own
 whitelist. The addon:
 
-1. bundles a static **NUT 2.8.5** `usbhid-ups` built with DSM's paths;
+1. bundles a static **NUT 2.8.5** `usbhid-ups` built with DSM's paths, patched to
+   read the US3000's real battery charge;
 2. wraps DSM's `/usr/bin/usbhid-ups` so the US3000 gets the 2.8.5 driver and any
    other UPS still gets DSM's own driver;
 3. adds `2b89:ffff` and `2b89:3245` to DSM's UPS whitelist
@@ -148,8 +177,13 @@ restores every file it touched.
   a "TOP HID" subdriver. Its mapping table is identical to NUT's MGE subdriver,
   so MGE exposes everything UGOS sees, including the beeper and battery-test
   commands.
-- **`ignorelb` + `battery.charge.low=20`.** UGOS ignores the UPS's own low-battery
-  flag too, and derives it from the charge percentage instead.
+- **`us3000_frames` + `battery.charge.low=20`** (TB variant, `2b89:ffff`). The
+  driver takes the charge from the UPS's vendor report and derives low battery
+  from it. Like UGOS, it ignores the UPS's own LB flag. See below.
+- **`ignorelb` + `battery.charge.low=20`** (JQH variant, `2b89:3245`, whose vendor
+  report hasn't been decoded). This is the old setup. Note that with the charge
+  stuck at 0, NUT's `ignorelb` raises LB *all the time* (0 < 20), so any power
+  cut would trigger an immediate shutdown.
 - **Read-only overrides.** `output.voltage.nominal` is locked, because UGOS appears
   to use it to *set the DC output voltage*, and a wrong value could damage the NAS.
   `input.transfer.*` (AC-only, meaningless on a DC unit) and the model name
@@ -161,6 +195,44 @@ restores every file it touched.
   is root-only (`/run/ups_state/usbhid-ups-ups`, mode 0660 `root:root`), so only
   root can reach it. This is also why the companion's controls go through a
   separate root gatekeeper (`us3000-ctl`, below), not through the driver socket.
+
+### Battery charge from the vendor report
+
+The US3000 puts 0 in the standard HID `RemainingCapacity`. About once a second
+it pushes a 64-byte input report, ID `0x71`, that its report descriptor doesn't
+describe. NUT's HID parser therefore skips it. The addon's driver carries a small
+patch ([`addon/nut/`](addon/nut)) that reads this report. The patch is enabled
+by `-x us3000_frames`.
+
+- **Reading.** With `pollonly`, the driver reads one report per poll from
+  interrupt endpoint `0x81` into an exact 64-byte buffer. A larger read never
+  completes: a full 64-byte packet doesn't end the transfer. That is why earlier
+  attempts timed out.
+- **Accepted frames.** A frame is accepted only if it starts `71 03`, firmware
+  V3.7 appears in both places (`[2]` and `[57..58]`), and the values pass sanity
+  checks: the four cell voltages must add up to the pack voltage. Frames from
+  other firmware versions are logged raw, at most once an hour, and not decoded.
+- **Published values.** `battery.charge` (`[44]`) and `battery.voltage`
+  (`[33..34]`, mV). Also, under `experimental.us3000.*`: the four cell
+  voltages, the DC input voltage (`[16..17]`, about 12.5 V on mains and 0.3 V on
+  battery), the output voltage, two temperatures, raw charge (`[30]`) and
+  discharge (`[32]`) currents (units not yet known), the firmware, and the
+  frame's status and age. The standard field's 0% is never published. The
+  field map comes from two captures without load, one on battery and one on
+  mains (`addon/tests/fixtures/`).
+- **Low battery.** LB is set only **on battery** (from the standard status
+  report). It triggers at charge ≤ `battery.charge.low`, at a pack voltage
+  ≤ 12.0 V, or at any cell ≤ 2.9 V. The voltage limits are a backstop against a
+  stuck charge byte; tune them with `us3000_lb_voltage` and
+  `us3000_lb_cell_voltage`, `0` turns them off. LB stays latched until mains
+  returns. The UPS's own LB bits are masked, as before.
+- **No data.** After 10 s without a valid frame (`us3000_stale_timeout`),
+  `battery.charge` and `battery.voltage` are withdrawn, not shown as 0. A
+  warning is logged and `experimental.us3000.frame.status` reads `stale`. A
+  missing frame never raises LB; it also doesn't clear an LB already raised.
+  While frames are missing on battery, nothing can detect a low battery. Keep
+  DSM's timed safe mode (**UPS → Time before DSM enters Safe Mode**) as a
+  backstop.
 
 ### US3000 quirks
 
@@ -211,6 +283,11 @@ task runs afterwards, once DSM has already rejected the UPS, so `boot` mode repl
 the UPS's USB "add" event (`udevadm trigger`) after patching. The UPS isn't
 monitored for the first minute or two of each boot.
 
+**To update:** download the new `us3000.addon`, unpack it into the same folder
+the same way (step 1; this replaces `install.sh` and the driver), then reboot
+the NAS. The boot task installs the new driver; rebooting avoids replacing a
+driver that is running.
+
 **To uninstall:** turn off UPS support, delete the task, run
 `sh /volume1/us3000/install.sh boot-uninstall` as root, then reboot.
 
@@ -224,6 +301,21 @@ monitored for the first minute or two of each boot.
 
 It needs no extra packages (it uses DSM's built-in Python 3.8). Raw readings are
 kept for 30 days and outage records are kept forever.
+
+**Battery pack (companion 1.3.0+ with addon 1.3.0+).** From the UPS's vendor
+battery report, the app shows and records:
+
+- pack and per-cell voltages, the DC input and output voltages, and two
+  temperatures;
+- the charge and discharge currents, as raw readings: their unit isn't known
+  yet (a drain test with a known load would settle it);
+- time left while on battery, worked out from how fast the charge is falling in
+  the current outage. It needs 2% of drop first, and assumes the load stays the
+  same.
+
+The history has charts for pack voltage, lowest/highest cell and the currents,
+and the event log records when the battery report stops or comes back. Without
+the 1.3.0 addon the app works as before and these parts stay empty.
 
 **Controls (companion 1.1.0+ with addon 1.2.0+).** The app can send these commands to
 the UPS:
@@ -260,9 +352,18 @@ show as a critical error, not as green.
 
 ## Build from source
 
+**With GitHub Actions** (`.github/workflows/build.yml`): every push to `main`,
+pull request or manual run (**Actions → build → Run workflow**) builds
+`us3000.addon` and the companion `.spk` and runs the offline tests. Download
+both from the run's **Artifacts** (a zip, with `SHA256SUMS`). Pushing a tag
+`v*` also creates a **draft** release with both files; check it, then publish
+it by hand.
+
+**Locally:**
+
 ```sh
 # Addon: the driver needs an Alpine environment for a fully static musl build
-docker run --rm -v "$PWD":/w -w /w alpine:3.24 sh addon/build-driver.sh
+docker run --rm -v "$PWD":/w -w /w alpine:3.24 sh addon/build-driver.sh   # also runs addon/tests/test_frame.c
 sh addon/package.sh                       # -> addon/dist/us3000.addon
 python3 -I addon/tests/test_ctl.py         # gatekeeper, against a fake driver and upsd
 sh addon/tests/test_rr_install.sh         # package -> RR's installAddon -> boot -> uninstall
@@ -284,5 +385,8 @@ desktop page. That's why the companion's stylesheet is called `app.css`, and why
 MIT for this repository's code (see [LICENSE](LICENSE)). The `usbhid-ups` binary
 inside the released `us3000.addon` is
 [Network UPS Tools](https://github.com/networkupstools/nut) 2.8.5, licensed
-GPL-2.0-or-later. It's built unmodified from the upstream release tarball by
-[`addon/build-driver.sh`](addon/build-driver.sh).
+GPL-2.0-or-later. It's built from the upstream release tarball by
+[`addon/build-driver.sh`](addon/build-driver.sh), with the patch and decoder in
+[`addon/nut/`](addon/nut) (GPL-2.0-or-later). The vendor-report handling follows
+the approach of NUT's `ugreen-hid` subdriver for the US2000
+([NUT PR #3780](https://github.com/networkupstools/nut/pull/3780)).

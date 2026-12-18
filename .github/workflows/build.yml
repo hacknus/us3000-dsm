@@ -1,0 +1,68 @@
+# Builds us3000.addon (static x86_64 NUT driver + install.sh + us3000-ctl) and
+# the companion .spk, and runs the offline tests.
+#   push / pull request / manual run -> files under the run's "Artifacts"
+#   tag v*                           -> also a DRAFT release with both files,
+#                                       to review and publish by hand
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04          # x86_64, so the driver is x86_64 (DS220+ and other Intel/AMD models)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Also compiles and runs addon/tests/test_frame.c against the captured frames.
+      - name: Build the static driver (Alpine, musl)
+        run: docker run --rm -v "$PWD":/w -w /w alpine:3.24 sh addon/build-driver.sh
+
+      - name: Package the addon
+        run: sh addon/package.sh
+
+      # addon/tests/test_ctl.py needs root (chown) and test_rr_install.sh needs
+      # DSM's own files, so both run on a NAS, not here.
+      - name: Companion tests
+        run: python3 -I companion/tests/test_backend.py
+
+      - name: Package the companion
+        run: sh companion/build.sh
+
+      - name: Checksums
+        run: |
+          mkdir -p out
+          cp addon/dist/us3000.addon companion/dist/*.spk out/
+          (cd out && sha256sum * | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: us3000-dsm-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: us3000-dsm-${{ github.sha }}
+          path: out
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
+            --draft --title "$GITHUB_REF_NAME" --generate-notes

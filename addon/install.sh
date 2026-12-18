@@ -12,8 +12,9 @@
 #      socket name and DSM's "is the driver alive" ps check still match).
 #   2. Moves DSM's /usr/bin/usbhid-ups to usbhid-ups.real and puts a wrapper
 #      in its place. If a 2b89:* device is present the wrapper runs the 2.8.5
-#      driver with the MGE subdriver (UGOS's "TOP HID" mapping), ignorelb with
-#      battery.charge.low=20, and read-only overrides for the garbled model
+#      driver with the MGE subdriver (UGOS's "TOP HID" mapping), the real
+#      battery charge from the UPS's vendor report 0x71 (us3000_frames) with LB
+#      at battery.charge.low=20, and read-only overrides for the garbled model
 #      string, output.voltage.nominal and the (AC-only) input.transfer.*
 #      thresholds; otherwise it runs DSM's driver
 #      untouched, so other UPSes still work.
@@ -43,7 +44,7 @@ case "${1}" in
 esac
 ROOT="${RR_TMPROOT:-${DEFAULT_ROOT}}"   # override only for testing
 HERE="$(cd "$(dirname "${0}")" && pwd)"
-ADDON_VERSION="1.2.0"
+ADDON_VERSION="1.3.0"
 VID="2b89"
 PIDS="ffff 3245"
 MARK="rr-addon:us3000 wrapper"
@@ -119,12 +120,20 @@ if [ -z "\${PID}" ] || [ ! -x "\${NEW}" ]; then
 fi
 
 echo "\$(date '+%F %T') wrapper: US3000 (${VID}:\${PID}) found, args: \$*" >>"\${LOG}"
-# MGE is the mapping UGOS's own "TOP HID" subdriver uses. Like UGOS, ignore the
-# UPS's LB flag and derive LB from battery.charge. The overrides also make these
-# variables read-only in upsd; output.voltage.nominal must never be written.
+# The UPS's standard charge field always reads 0. On the TB variant (ffff) the
+# patched driver takes battery.charge from the vendor report 0x71 and raises LB
+# itself (on battery, charge <= battery.charge.low), masking the UPS's own LB
+# bits as UGOS does. The JQH variant's 0x71 layout is unknown: it keeps the old
+# ignorelb setup.
+case "\${PID}" in
+  ffff) LBOPT="-x us3000_frames" ;;
+  *) LBOPT="-x ignorelb" ;;
+esac
+# MGE is the mapping UGOS's own "TOP HID" subdriver uses. The overrides also make
+# these variables read-only in upsd; output.voltage.nominal must never be written.
 # shellcheck disable=SC2086
 exec "\${NEW}" "\$@" -x subdriver=MGE -x vendorid=${VID} -x productid="\${PID}" -x pollonly \\
-  -x ignorelb -x override.battery.charge.low=20 \\
+  \${LBOPT} -x override.battery.charge.low=20 \\
   -x override.device.model=US3000 -x override.ups.model=US3000 \\
   -x override.output.voltage.nominal=12 \\
   -x override.input.transfer.high=264 -x override.input.transfer.low=0 \${EXTRA}

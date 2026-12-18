@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS outages (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
+# Columns added after the first release; db_open adds them to older databases.
+# All come from the vendor report 0x71 (addon 1.3.0+) and stay NULL without it.
+PACK_COLS = (("vbat", "REAL"), ("vdc", "REAL"), ("cell_min", "REAL"),
+             ("cell_max", "REAL"), ("chg", "REAL"), ("dis", "REAL"), ("temp", "REAL"))
+XP = "experimental.us3000."
+
 
 # ---------------------------------------------------------------- NUT client
 
@@ -86,6 +92,24 @@ def runtime_of(vars_):
     return None if r is None or r >= RUNTIME_UNKNOWN else r
 
 
+def pack_of(vars_):
+    """Battery-pack readings from the vendor report, as stored per sample.
+    Only while the driver calls them fresh: a stale frame's values are old."""
+    out = {c: None for c, _ in PACK_COLS}
+    if vars_.get(XP + "frame.status") != "ok":
+        return out
+    cells = [num(vars_, XP + "cell%d.voltage" % i) for i in range(1, 5)]
+    cells = [c for c in cells if c is not None]
+    temps = [t for t in (num(vars_, XP + "temperature1"), num(vars_, XP + "temperature2"))
+             if t is not None]
+    out.update(vbat=num(vars_, "battery.voltage"), vdc=num(vars_, XP + "input.voltage"),
+               cell_min=min(cells) if cells else None, cell_max=max(cells) if cells else None,
+               chg=num(vars_, XP + "charge.current.raw"),
+               dis=num(vars_, XP + "discharge.current.raw"),
+               temp=max(temps) if temps else None)
+    return out
+
+
 def flags_of(vars_):
     return set(vars_.get("ups.status", "").split())
 
@@ -98,6 +122,11 @@ def db_open(path, readonly=False):
     else:
         con = sqlite3.connect(path, timeout=10)
         con.executescript(SCHEMA)
+        have = {r[1] for r in con.execute("PRAGMA table_info(samples)")}
+        for col, typ in PACK_COLS:
+            if col not in have:
+                con.execute("ALTER TABLE samples ADD COLUMN %s %s" % (col, typ))
+        con.commit()
     con.row_factory = sqlite3.Row
     return con
 
@@ -196,6 +225,39 @@ def _driver_cmdline():
     return None
 
 
+def lb_check(vars_):
+    """(level, detail) for how the driver decides low battery.
+
+    Addon 1.3.0+ (driver flag us3000_frames) reads the real charge from the
+    US3000's vendor report 0x71 and raises LB itself; it reports how fresh that
+    data is in experimental.us3000.frame.status. Older addons use ignorelb
+    with the standard charge field, which the US3000 always reports as 0."""
+    low = vars_.get("battery.charge.low", "?")
+    if vars_.get("driver.flag.us3000_frames") == "enabled":
+        st = vars_.get("experimental.us3000.frame.status", "")
+        if st == "ok":
+            return ("ok", "LB on battery at charge <= %s%%, charge read from the UPS's "
+                          "vendor report (firmware %s)"
+                    % (low, vars_.get("experimental.us3000.firmware", "?")))
+        if st == "stale":
+            return ("critical", "no data from the UPS's vendor report for %ss: battery "
+                                "charge unknown, low battery can't be detected"
+                    % vars_.get("experimental.us3000.frame.age", "?"))
+        if st == "waiting":
+            return ("warning", "waiting for the first battery reading from the UPS")
+        if st == "unsupported-model":
+            return ("warning", "this US3000 variant's battery report isn't decoded yet: "
+                               "using the standard charge field (ignorelb)")
+        return ("warning", "battery-report status unknown (%s)" % (st or "missing"))
+    if vars_.get("driver.flag.ignorelb") == "enabled":
+        if vars_.get("battery.charge") == "0":
+            return ("critical", "battery.charge reads 0 (the US3000's standard charge "
+                                "field), so LB at charge < %s%% is always on: update "
+                                "the addon" % low)
+        return ("ok", "LB derived from charge < %s%%" % low)
+    return ("warning", "using the UPS's own LB flag (ignorelb is off)")
+
+
 def health_check(vars_=None, comm_error=None):
     """What we can verify about the addon without root. Returns a dict with
     an overall level ('ok' | 'warning' | 'critical') and per-check rows."""
@@ -246,10 +308,7 @@ def health_check(vars_=None, comm_error=None):
         add("Voltage setting lock", "ok" if locked else "warning",
             "output.voltage.nominal is read-only" if locked
             else "output.voltage.nominal is NOT locked by the addon")
-        lb = vars_.get("driver.flag.ignorelb") == "enabled"
-        add("Low-battery logic", "ok" if lb else "warning",
-            "LB derived from charge <= %s%%" % vars_.get("battery.charge.low", "?")
-            if lb else "using the UPS's own LB flag (ignorelb is off)")
+        add("Low-battery logic", *lb_check(vars_))
 
     try:
         pong = ctl_call({"op": "ping"}, timeout=5)

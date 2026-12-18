@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds the static NUT 2.8.5 usbhid-ups bundled in us3000.addon.
+# Builds the static NUT 2.8.5 usbhid-ups bundled in us3000.addon, with one
+# patch: nut/usbhid-ups-us3000.patch + nut/us3000-frame.[ch], which read the
+# US3000's vendor report 0x71 for the real battery charge (-x us3000_frames).
 # Run inside Alpine Linux (musl gives a truly static binary), e.g.:
 #   docker run --rm -v "$PWD":/w -w /w alpine:3.24 sh addon/build-driver.sh
 # Output: addon/build/us3000-usbhid-ups
@@ -10,12 +12,21 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${HERE}/build"
 WORK="$(mktemp -d)"
 
-apk add -q build-base linux-headers libusb-dev pkgconf perl python3 curl
+apk add -q build-base linux-headers libusb-dev pkgconf perl python3 curl patch
+
+# The 0x71 decoder's unit tests, against the captured sample frame.
+cc -std=c99 -Wall -Wextra -Werror -I"${HERE}/nut" -o "${WORK}/test_frame" \
+  "${HERE}/tests/test_frame.c" "${HERE}/nut/us3000-frame.c"
+"${WORK}/test_frame" "${HERE}/tests/fixtures/us3000-tb-v3.7-battery-noload.hex" \
+  "${HERE}/tests/fixtures/us3000-tb-v3.7-mains-noload.hex"
+
 cd "${WORK}"
 curl -sSLO "https://github.com/networkupstools/nut/releases/download/v${NUT_VERSION}/nut-${NUT_VERSION}.tar.gz"
 echo "${NUT_SHA256}  nut-${NUT_VERSION}.tar.gz" | sha256sum -c -
 tar -xzf "nut-${NUT_VERSION}.tar.gz"
 cd "nut-${NUT_VERSION}"
+patch -p1 <"${HERE}/nut/usbhid-ups-us3000.patch"
+cp "${HERE}/nut/us3000-frame.c" "${HERE}/nut/us3000-frame.h" drivers/   # #included by usbhid-ups.c
 
 # Paths match DSM 7.4's own NUT so the driver finds ups.conf and DSM's upsd finds its socket.
 ./configure --prefix=/usr --sysconfdir=/etc/ups --with-statepath=/run/ups_state \
@@ -35,4 +46,5 @@ strip -o "${OUT}/us3000-usbhid-ups" drivers/usbhid-ups
 chmod 755 "${OUT}/us3000-usbhid-ups"
 rm -rf "${WORK}"
 "${OUT}/us3000-usbhid-ups" -V | head -1
+"${OUT}/us3000-usbhid-ups" -h 2>&1 | grep -q us3000_frames || { echo "us3000 patch missing from the build" >&2; exit 1; }
 echo "${OUT}/us3000-usbhid-ups"

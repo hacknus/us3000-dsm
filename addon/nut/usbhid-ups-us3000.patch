@@ -1,0 +1,436 @@
+diff --git a/drivers/libhid.c b/drivers/libhid.c
+index 42509e3..26032ad 100644
+--- a/drivers/libhid.c
++++ b/drivers/libhid.c
+@@ -71,6 +71,9 @@ size_t max_report_size = 0;
+ int interrupt_only = 0;
+ size_t interrupt_size = 0;
+ 
++/* us3000-dsm: see libhid.h */
++void (*hid_raw_interrupt_hook)(const unsigned char *buf, size_t len) = NULL;
++
+ #define SMIN(a, b) ( ((intmax_t)(a) < (intmax_t)(b)) ? (a) : (b) )
+ #define UMIN(a, b) ( ((uintmax_t)(a) < (uintmax_t)(b)) ? (a) : (b) )
+ 
+@@ -779,6 +782,10 @@ int HIDGetEvents(hid_dev_handle_t udev, HIDData_t **event, int eventsize)
+ 		return buflen;	/* propagate "error" or "no event" code */
+ 	}
+ 
++	if (hid_raw_interrupt_hook) {
++		hid_raw_interrupt_hook(buf, (size_t)buflen);
++	}
++
+ 	ret = file_report_buffer(reportbuf, buf, (size_t)buflen);
+ 	if (ret < 0) {
+ 		upsdebug_with_errno(1, "%s: failed to buffer report", __func__);
+diff --git a/drivers/libhid.h b/drivers/libhid.h
+index 4a916a6..4c4897c 100644
+--- a/drivers/libhid.h
++++ b/drivers/libhid.h
+@@ -103,6 +103,11 @@ extern size_t max_report_size;
+ extern int interrupt_only;
+ extern size_t interrupt_size;
+ 
++/* us3000-dsm: called with every raw interrupt report the core reads, before
++ * it is matched against the report descriptor (the UGREEN US3000 pushes a
++ * vendor report 0x71 that the descriptor does not describe). */
++extern void (*hid_raw_interrupt_hook)(const unsigned char *buf, size_t len);
++
+ /* ---------------------------------------------------------------------- */
+ 
+ /*
+diff --git a/drivers/usbhid-ups.c b/drivers/usbhid-ups.c
+index b08b0d5..ff76dd9 100644
+--- a/drivers/usbhid-ups.c
++++ b/drivers/usbhid-ups.c
+@@ -268,6 +268,300 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
+ static double interval(void);
+ #endif
+ 
++/* ---------------------------------------------------------------------- */
++/* us3000-dsm: UGREEN US3000 vendor report 0x71                           */
++/*                                                                        */
++/* The US3000 (2b89:ffff, firmware V3.7) reports 0 in the standard        */
++/* PowerSummary.RemainingCapacity but pushes the real charge in a 64-byte */
++/* input report 0x71 that its report descriptor does not describe. With   */
++/* "-x us3000_frames" this code reads that report, publishes              */
++/* battery.charge and battery.voltage from it, and derives LB from it     */
++/* instead of from the device's own LB bits (which it masks, as           */
++/* "ignorelb" did). Mains/battery status still comes from report 0x01.    */
++/* Decoder and LB rule: us3000-frame.c (unit-tested on its own).          */
++/* ---------------------------------------------------------------------- */
++#include "us3000-frame.c"
++
++#define US3000_VENDORID			0x2b89
++#define US3000_PRODUCTID_TB		0xffff
++#define US3000_READ_TIMEOUT_MS		1100	/* frames come about once a second */
++#define US3000_UNKNOWN_LOG_INTERVAL	3600	/* seconds between raw-frame warnings */
++
++static int	us3000_active = 0;		/* -x us3000_frames, on a 2b89 device */
++static int	us3000_layout_known = 0;	/* TB variant: the decoded layout applies */
++static long	us3000_stale_timeout = 10;	/* seconds without a valid frame -> stale */
++static us3000_lb_cfg_t	us3000_lb_cfg = { 20, 12000, 2900 };
++static us3000_lb_state_t	us3000_lb_state = { 0, NULL };
++static us3000_frame_t	us3000_last;		/* newest valid frame */
++static time_t	us3000_last_ok = 0;		/* when it arrived; 0 = never */
++static time_t	us3000_started = 0;
++static int	us3000_stale_logged = 0;
++static time_t	us3000_unknown_logged = 0;
++static unsigned long	us3000_frames_ok = 0, us3000_frames_bad = 0;
++
++static void us3000_log_raw(const char *why, const unsigned char *buf, size_t len)
++{
++	char	hex[3 * US3000_FRAME_LEN + 1];
++	size_t	i, n = (len < US3000_FRAME_LEN) ? len : US3000_FRAME_LEN;
++	time_t	now;
++
++	time(&now);
++	if (us3000_unknown_logged && now - us3000_unknown_logged < US3000_UNKNOWN_LOG_INTERVAL) {
++		upsdebugx(2, "us3000: %s (raw frame already logged)", why);
++		return;
++	}
++	us3000_unknown_logged = now;
++	hex[0] = '\0';
++	for (i = 0; i < n; i++)
++		snprintf(hex + 3 * i, sizeof(hex) - 3 * i, "%02x ", buf[i]);
++	upslogx(LOG_WARNING, "us3000: %s, not decoding; raw 0x71 frame (%" PRIuSIZE " bytes): %s",
++		why, len, hex);
++}
++
++/* Every raw interrupt report ends up here: from our own read in pollonly
++ * mode, or from the core's HIDGetEvents() through hid_raw_interrupt_hook. */
++static void us3000_on_raw(const unsigned char *buf, size_t len)
++{
++	us3000_frame_t	f;
++	int		rc;
++	char		why[96];
++
++	if (!us3000_active || len < 1 || buf[0] != US3000_REPORT_ID)
++		return;
++	upsdebug_hex(3, "us3000: 0x71 frame", buf, len);
++
++	if (!us3000_layout_known) {
++		us3000_log_raw("frame layout of this US3000 variant is unknown", buf, len);
++		return;
++	}
++
++	rc = us3000_frame_decode(buf, len, &f);
++	if (rc == US3000_OK) {
++		us3000_last = f;
++		time(&us3000_last_ok);
++		us3000_frames_ok++;
++		upsdebugx(2, "us3000: charge %u%%, pack %u mV, cells %u/%u/%u/%u mV",
++			f.charge, f.pack_mv, f.cell_mv[0], f.cell_mv[1], f.cell_mv[2], f.cell_mv[3]);
++		return;
++	}
++
++	us3000_frames_bad++;
++	if (rc == US3000_ERR_FIRMWARE) {
++		snprintf(why, sizeof(why), "unknown firmware V%u.%u (header byte %02x)",
++			f.fw_major, f.fw_minor, f.fw_minor_hdr);
++		us3000_log_raw(why, buf, len);
++	} else if (rc == US3000_ERR_IMPLAUSIBLE) {
++		us3000_log_raw("implausible values in a V3.7 frame", buf, len);
++	} else {
++		upsdebugx(2, "us3000: frame rejected: %s", us3000_frame_strerror(rc));
++	}
++}
++
++static void us3000_raw_hook(const unsigned char *buf, size_t len)
++{
++	us3000_on_raw(buf, len);
++}
++
++/* In pollonly mode the core never reads the interrupt pipe, so read one
++ * report ourselves, with an exact 64-byte buffer: a full-size 64-byte packet
++ * doesn't end a longer transfer, which is why larger reads time out. */
++static void us3000_read_one(void)
++{
++	unsigned char	buf[US3000_FRAME_LEN];
++	int		ret;
++
++	if (!us3000_active || udev == HID_DEV_HANDLE_CLOSED)
++		return;
++
++	ret = comm_driver->get_interrupt(udev, (usb_ctrl_charbuf)buf,
++		(usb_ctrl_charbufsize)sizeof(buf), US3000_READ_TIMEOUT_MS);
++	if (ret > 0)
++		us3000_on_raw(buf, (size_t)ret);
++	else if (ret < 0)
++		upsdebugx(2, "us3000: interrupt read failed (%d)", ret);
++	else
++		upsdebugx(3, "us3000: no frame within %d ms", US3000_READ_TIMEOUT_MS);
++}
++
++/* Update-loop read: only when the core isn't reading the pipe itself. */
++static void us3000_read_interrupt(void)
++{
++	if (!use_interrupt_pipe)
++		us3000_read_one();
++}
++
++static int us3000_fresh(time_t now)
++{
++	return us3000_last_ok && (now - us3000_last_ok) <= us3000_stale_timeout;
++}
++
++static void us3000_withdraw(void)
++{
++	char	name[64];
++	int	i;
++
++	dstate_delinfo("battery.charge");
++	dstate_delinfo("battery.voltage");
++	for (i = 0; i < US3000_CELLS; i++) {
++		snprintf(name, sizeof(name), "experimental.us3000.cell%d.voltage", i + 1);
++		dstate_delinfo(name);
++	}
++	dstate_delinfo("experimental.us3000.output.voltage");
++	dstate_delinfo("experimental.us3000.temperature1");
++	dstate_delinfo("experimental.us3000.temperature2");
++	dstate_delinfo("experimental.us3000.input.voltage");
++	dstate_delinfo("experimental.us3000.charge.current.raw");
++	dstate_delinfo("experimental.us3000.discharge.current.raw");
++}
++
++/* Publish the newest valid frame, or withhold the values if it is stale.
++ * Never publishes a 0 % for lack of data. */
++static void us3000_publish(time_t now)
++{
++	const us3000_frame_t	*f = &us3000_last;
++	char	name[64];
++	int	i;
++
++	if (!us3000_active)
++		return;
++	if (!us3000_layout_known) {
++		dstate_setinfo("experimental.us3000.frame.status", "unsupported-model");
++		return;
++	}
++
++	if (us3000_fresh(now)) {
++		dstate_setinfo("battery.charge", "%u", f->charge);
++		dstate_setinfo("battery.voltage", "%.2f", f->pack_mv / 1000.0);
++		for (i = 0; i < US3000_CELLS; i++) {
++			snprintf(name, sizeof(name), "experimental.us3000.cell%d.voltage", i + 1);
++			dstate_setinfo(name, "%.3f", f->cell_mv[i] / 1000.0);
++		}
++		dstate_setinfo("experimental.us3000.output.voltage", "%.2f", f->aux_mv / 1000.0);
++		dstate_setinfo("experimental.us3000.temperature1", "%u", f->temp_c[0]);
++		dstate_setinfo("experimental.us3000.temperature2", "%u", f->temp_c[1]);
++		dstate_setinfo("experimental.us3000.input.voltage", "%.2f", f->in_mv / 1000.0);
++		dstate_setinfo("experimental.us3000.charge.current.raw", "%u", f->charge_raw);
++		dstate_setinfo("experimental.us3000.discharge.current.raw", "%u", f->discharge_raw);
++		dstate_setinfo("experimental.us3000.firmware", "%u.%u", f->fw_major, f->fw_minor);
++		dstate_setinfo("experimental.us3000.frame.status", "ok");
++		if (us3000_stale_logged) {
++			upslogx(LOG_NOTICE, "us3000: vendor frames are back, battery.charge %u%%", f->charge);
++			us3000_stale_logged = 0;
++		}
++	} else {
++		time_t	since = us3000_last_ok ? us3000_last_ok : us3000_started;
++
++		us3000_withdraw();
++		dstate_setinfo("experimental.us3000.frame.status", "%s",
++			us3000_last_ok ? "stale" : "waiting");
++		if (!us3000_stale_logged && now - since > us3000_stale_timeout) {
++			upslogx(LOG_WARNING, "us3000: no valid 0x71 frame for %ld s "
++				"(%lu good, %lu rejected so far): battery.charge withheld, "
++				"low battery can't be detected until frames return",
++				(long)(now - since), us3000_frames_ok, us3000_frames_bad);
++			us3000_stale_logged = 1;
++		}
++	}
++	if (us3000_last_ok)
++		dstate_setinfo("experimental.us3000.frame.age", "%ld", (long)(now - us3000_last_ok));
++}
++
++/* Called after ups_status_set(), before status_commit(). */
++static void us3000_status(time_t now)
++{
++	const char	*low = dstate_getinfo("battery.charge.low");
++	int		on_battery = status_get("OB");
++	int		was = us3000_lb_state.latched;
++	long		l;
++
++	if (!us3000_active || !us3000_layout_known)
++		return;
++
++	if (low && str_to_long(low, &l, 10) && l >= 0 && l <= 100)
++		us3000_lb_cfg.charge_low = (unsigned)l;
++
++	if (us3000_lb_decide(&us3000_lb_state, &us3000_lb_cfg, on_battery,
++		us3000_fresh(now) ? &us3000_last : NULL)
++	) {
++		status_set("LB");
++		dstate_setinfo("experimental.us3000.lb.reason", "%s", us3000_lb_state.reason);
++		if (!was)
++			upslogx(LOG_WARNING, "us3000: low battery on battery power (%s): "
++				"charge %u%% (low %u%%), pack %.2f V",
++				us3000_lb_state.reason, us3000_last.charge,
++				us3000_lb_cfg.charge_low, us3000_last.pack_mv / 1000.0);
++	} else {
++		dstate_delinfo("experimental.us3000.lb.reason");
++	}
++}
++
++/* Volts as text -> mV; "0" turns the check off. */
++static unsigned us3000_volts_opt(const char *var, unsigned dfl)
++{
++	const char	*val = getval(var);
++	double		v;
++
++	if (!val)
++		return dfl;
++	if (!str_to_double(val, &v, 10) || v < 0 || v > 20) {
++		upslogx(LOG_WARNING, "us3000: invalid %s '%s', using %.2f", var, val, dfl / 1000.0);
++		return dfl;
++	}
++	return (unsigned)(v * 1000.0 + 0.5);
++}
++
++/* Called from upsdrv_initups() once the device is open. */
++static void us3000_init(void)
++{
++	const char	*val;
++	long		l;
++
++	if (!testvar("us3000_frames"))
++		return;
++	if (curDevice.VendorID != US3000_VENDORID) {
++		upslogx(LOG_WARNING, "us3000: us3000_frames set but the device is %04x:%04x, ignoring it",
++			curDevice.VendorID, curDevice.ProductID);
++		return;
++	}
++
++	us3000_active = 1;
++	time(&us3000_started);
++	us3000_layout_known = (curDevice.ProductID == US3000_PRODUCTID_TB
++		&& curDevice.Product && !strncmp(curDevice.Product, "US3000", 6));
++	if (!us3000_layout_known) {
++		/* Not the variant we can decode (e.g. the JQH build, or a US2000 on
++		 * the same IDs): keep the old behaviour, LB from the standard
++		 * battery.charge with the device's LB ignored, and only log frames. */
++		dstate_setinfo("driver.flag.ignorelb", "enabled");
++		upslogx(LOG_WARNING, "us3000: %04x:%04x \"%s\" is not a US3000 TB: "
++			"falling back to ignorelb, 0x71 frames are only logged",
++			curDevice.VendorID, curDevice.ProductID,
++			curDevice.Product ? curDevice.Product : "?");
++	}
++
++	val = getval("us3000_stale_timeout");
++	if (val) {
++		if (str_to_long(val, &l, 10) && l >= 3 && l <= 300)
++			us3000_stale_timeout = l;
++		else
++			upslogx(LOG_WARNING, "us3000: invalid us3000_stale_timeout '%s', using %ld",
++				val, us3000_stale_timeout);
++	}
++	us3000_lb_cfg.lb_pack_mv = us3000_volts_opt("us3000_lb_voltage", us3000_lb_cfg.lb_pack_mv);
++	us3000_lb_cfg.lb_cell_mv = us3000_volts_opt("us3000_lb_cell_voltage", us3000_lb_cfg.lb_cell_mv);
++
++	/* Without pollonly the core reads the interrupt pipe: make it hand us
++	 * the raw frames, and read exactly one 64-byte packet at a time. */
++	hid_raw_interrupt_hook = us3000_raw_hook;
++	if (!getval("interruptsize"))
++		interrupt_size = US3000_FRAME_LEN;
++
++	upslogx(LOG_INFO, "us3000: reading vendor report 0x71 (%s), stale after %ld s, "
++		"LB on battery at charge <= battery.charge.low, pack <= %.2f V or a cell <= %.2f V",
++		us3000_layout_known ? "TB layout V3.7" : "unknown variant: raw logging only",
++		us3000_stale_timeout, us3000_lb_cfg.lb_pack_mv / 1000.0, us3000_lb_cfg.lb_cell_mv / 1000.0);
++}
++
+ /* global variables */
+ HIDDesc_t	*pDesc = NULL;		/* parsed Report Descriptor */
+ reportbuf_t	*reportbuf = NULL;	/* buffer for most recent reports */
+@@ -1365,6 +1659,15 @@ void upsdrv_makevartable(void)
+ 		"Don't use polling, only use interrupt pipe");
+ 	addvar(VAR_VALUE, "interruptsize",
+ 		"Number of bytes to read from interrupt pipe");
++	/* us3000-dsm */
++	addvar(VAR_FLAG, "us3000_frames",
++		"UGREEN US3000: take battery.charge from vendor report 0x71 and derive LB from it");
++	addvar(VAR_VALUE, "us3000_stale_timeout",
++		"UGREEN US3000: seconds without a valid 0x71 frame before battery.charge is withheld (default 10)");
++	addvar(VAR_VALUE, "us3000_lb_voltage",
++		"UGREEN US3000: also LB on battery at pack voltage <= this, in V (default 12.0, 0 = off)");
++	addvar(VAR_VALUE, "us3000_lb_cell_voltage",
++		"UGREEN US3000: also LB on battery when a cell is <= this, in V (default 2.9, 0 = off)");
+ 	addvar(VAR_VALUE, HU_VAR_WAITBEFORERECONNECT,
+ 		"Seconds to wait before trying to reconnect");
+ 
+@@ -1474,6 +1777,7 @@ void upsdrv_updateinfo(void)
+ 	} else {
+ 		evtCount = 0;
+ 		upsdebugx(1, "Not using interrupt pipe...");
++		us3000_read_interrupt();	/* us3000-dsm */
+ 	}
+ 
+ 	/* Process pending events (HID notifications on Interrupt pipe) */
+@@ -1539,7 +1843,20 @@ void upsdrv_updateinfo(void)
+ 			return;
+ 	}
+ 
+-	ups_status_set();
++	if (us3000_active) {
++		/* us3000-dsm: publish the 0x71 values, then mask the device's own
++		 * LB bits (as ignorelb did) and raise LB from the frame instead */
++		const unsigned	lbmask = STATUS(LOWBATT) | STATUS(TIMELIMITEXP) | STATUS(SHUTDOWNIMM);
++		unsigned	devlb = ups_status & lbmask;
++
++		us3000_publish(now);
++		ups_status &= ~lbmask;
++		ups_status_set();
++		ups_status |= devlb;
++		us3000_status(now);
++	} else {
++		ups_status_set();
++	}
+ 	buzzmode_commit();
+ 	status_commit();
+ 
+@@ -1566,6 +1883,18 @@ void upsdrv_initinfo(void)
+ 		analyze_mapping_usage();
+ 	}
+ 
++	/* us3000-dsm: try for a first 0x71 frame (pollonly mode only; with the
++	 * interrupt pipe the first update cycle reads it) */
++	if (us3000_active && us3000_layout_known && testvar("pollonly")) {
++		time_t	t;
++		int	tries;
++
++		for (tries = 0; tries < 3 && !us3000_last_ok; tries++)
++			us3000_read_one();
++		time(&t);
++		us3000_publish(t);
++	}
++
+ 	if (!ups_status)
+ 		upslogx(LOG_WARNING, "%s: No flag bits for 'ups.status' were explicitly reported; "
+ 			"it is possible a wrong 'subdriver' option was requested or detected "
+@@ -1816,6 +2145,8 @@ void upsdrv_initups(void)
+ 		hd->Vendor ? hd->Vendor : "unknown",
+ 		hd->Product ? hd->Product : "unknown");
+ 
++	us3000_init();	/* us3000-dsm */
++
+ 	/* Later activate the relatively cosmetic tweaks */
+ 
+ 	/* Activate Cyberpower/APC tweaks */
+@@ -3130,6 +3461,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
+ 	const char	*nutvalue = NULL;
+ 	const char	*pType = (nut_debug_level > 0 && item->hiddata) ? HIDDataType(item->hiddata) : NULL;
+ 
++	/* us3000-dsm: these two come from report 0x71 only */
++	if (us3000_active && us3000_layout_known
++	 && (!strcmp(item->info_type, "battery.charge") || !strcmp(item->info_type, "battery.voltage"))
++	) {
++		upsdebugx(5, "%s: us3000: not publishing %s from the HID report (%g)",
++			__func__, item->info_type, value);
++		return 0;
++	}
++
+ 	/* need lookup'ed translation? */
+ 	if (item->hid2info != NULL) {
+ 		if ((nutvalue = hu_find_infoval(item->hid2info, value)) == NULL) {

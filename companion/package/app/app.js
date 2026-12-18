@@ -8,13 +8,16 @@
     ON_BATTERY: "On battery", ON_MAINS: "Power restored", LOW_BATTERY: "Low battery",
     FORCED_SHUTDOWN: "Forced shutdown", OUTAGE_CLOSED: "Outage closed", REPLACE_BATTERY: "Replace battery",
     COMM_LOST: "UPS unreachable", COMM_OK: "UPS reachable", COLLECTOR_START: "Collector started",
-    BEEPER: "Beeper", TEST_RESULT: "Battery test", CONTROL: "Command sent"
+    BEEPER: "Beeper", TEST_RESULT: "Battery test", CONTROL: "Command sent",
+    BATTERY_REPORT_OK: "Battery report", BATTERY_REPORT_LOST: "Battery report lost"
   };
   var KIND_LEVEL = {
     ON_MAINS: "good", COMM_OK: "good", ON_BATTERY: "warning", OUTAGE_CLOSED: "warning", COMM_LOST: "warning",
     LOW_BATTERY: "critical", FORCED_SHUTDOWN: "critical", REPLACE_BATTERY: "critical",
-    CONTROL: "info", BEEPER: "info", TEST_RESULT: "info"
+    CONTROL: "info", BEEPER: "info", TEST_RESULT: "info",
+    BATTERY_REPORT_OK: "good", BATTERY_REPORT_LOST: "critical"
   };
+  var XP = "experimental.us3000.";
   var CMD_LABEL = {
     "beeper.enable": "Enable beeper", "beeper.disable": "Disable beeper", "beeper.mute": "Mute alarm",
     "test.battery.start.quick": "Quick battery test", "test.battery.start.deep": "Deep battery test",
@@ -270,6 +273,9 @@
 
   function fmtPct(v) { return v == null ? "–" : Math.round(v) + "%"; }
   function fmtV(v) { return v == null ? "–" : v.toFixed(1) + " V"; }
+  function fmtV2(v) { return v == null ? "–" : v.toFixed(2) + " V"; }
+  function fmtV3(v) { return v == null ? "–" : v.toFixed(3) + " V"; }
+  function fmtRaw(v) { return v == null ? "–" : String(Math.round(v)); }
 
   // ------------------------------------------------------------ renderers
   function renderStatus(b) {
@@ -283,7 +289,7 @@
       else if (ob && lb) setState("critical", "Low battery", "on battery for " + dur(b.now - b.since));
       else if (ob) setState("warning", "On battery", "for " + dur(b.now - b.since));
       else setState("good", "On mains", "since " + dt(b.since));
-      renderBattery(num(v["battery.charge"]), num(v["battery.charge.low"]), v["battery.runtime"], ob);
+      renderBattery(num(v["battery.charge"]), num(v["battery.charge.low"]), v["battery.runtime"], ob, b.estimate);
       $("load").textContent = fmtPct(num(v["ups.load"]));
       $("vin").textContent = fmtV(num(v["input.voltage"]));
       $("vout").textContent = fmtV(num(v["output.voltage"]));
@@ -299,7 +305,43 @@
       "The background collector isn't recording (last reading " + (b.collector.last_poll ? dt(b.collector.last_poll) : "never") +
       "). Start the package in Package Center.");
     renderHealth(b.health);
+    renderPack(v);
     renderControls(b);
+  }
+
+  // ------------------------------------------------------------ battery pack (vendor report 0x71)
+  function renderPack(v) {
+    var has = v && v["driver.flag.us3000_frames"] === "enabled";
+    $("pack-none").hidden = has;
+    $("pack-grid").hidden = $("pack-note").hidden = !has;
+    if (!has) { $("pack-state").textContent = v ? "not available with this addon" : ""; return; }
+    var st = v[XP + "frame.status"], age = v[XP + "frame.age"];
+    $("pack-state").textContent = {
+      ok: "live from the UPS · firmware V" + (v[XP + "firmware"] || "?"),
+      stale: "no data from the UPS for " + (age || "?") + "s: values withheld",
+      waiting: "waiting for the first reading",
+      "unsupported-model": "this UPS variant's battery report isn't decoded yet"
+    }[st] || ("battery report: " + (st || "unknown"));
+    $("pack").setAttribute("data-stale", st === "ok" ? "0" : "1");
+    $("pk-vbat").textContent = fmtV2(num(v["battery.voltage"]));
+    $("pk-vdc").textContent = fmtV2(num(v[XP + "input.voltage"]));
+    $("pk-vout").textContent = fmtV2(num(v[XP + "output.voltage"]));
+    var t1 = num(v[XP + "temperature1"]), t2 = num(v[XP + "temperature2"]);
+    $("pk-temp").textContent = t1 == null ? "–" : t1 + " / " + t2 + " °C";
+    $("pk-chg").textContent = fmtRaw(num(v[XP + "charge.current.raw"]));
+    $("pk-dis").textContent = fmtRaw(num(v[XP + "discharge.current.raw"]));
+    var box = $("cells"); box.innerHTML = "";
+    for (var i = 1; i <= 4; i++) {
+      var c = num(v[XP + "cell" + i + ".voltage"]);
+      var cell = el("div", { "class": "cell", "data-level": c == null ? "" : c <= 2.9 ? "critical" : c <= 3.0 ? "warning" : "good" });
+      cell.appendChild(el("div", {}, "Cell " + i));
+      var bar = el("div", { "class": "bar" }), fill = el("div", { "class": "fill" });
+      // LiFePO4: 2.8 V empty ... 3.6 V full charge
+      fill.style.height = (c == null ? 0 : Math.max(2, Math.min(100, (c - 2.8) / 0.8 * 100))) + "%";
+      bar.appendChild(fill); cell.appendChild(bar);
+      cell.appendChild(el("div", { "class": "v" }, fmtV3(c)));
+      box.appendChild(cell);
+    }
   }
 
   // ------------------------------------------------------------ controls
@@ -358,7 +400,7 @@
     $("state-icon").textContent = STATE_ICON[level] || "";
   }
 
-  function renderBattery(charge, low, runtime, ob) {
+  function renderBattery(charge, low, runtime, ob, est) {
     $("charge").textContent = fmtPct(charge);
     $("charge-low").textContent = low != null ? "low battery at " + fmtPct(low) : "";
     var g = $("gauge"), pct = charge == null ? 0 : Math.max(0, Math.min(100, charge));
@@ -368,9 +410,14 @@
       ? (charge <= low ? "critical" : charge <= low * 2 ? "warning" : "good") : "good");
     $("gauge-low").style.left = (low != null ? Math.max(0, Math.min(100, low)) : 0) + "%";
     $("gauge-low").hidden = low == null;
-    $("runtime-line").textContent = runtime != null
-      ? "About " + dur(runtime) + " of runtime left (UPS estimate)"
-      : ob ? "Runtime estimate not available yet" : "Runtime is only estimated while on battery";
+    var lines = [];
+    if (runtime != null) lines.push("About " + dur(runtime) + " of runtime left (UPS estimate)");
+    if (ob && est && est.ready)
+      lines.push("At the current drain (" + est.rate_per_min.toFixed(2) + " %/min): low battery in about " +
+                 dur(est.to_low) + ", empty in about " + dur(est.to_empty));
+    else if (ob && est) lines.push("Estimating time left once the charge has dropped by 2%…");
+    if (!lines.length) lines.push(ob ? "Runtime estimate not available yet" : "Runtime is only estimated while on battery");
+    $("runtime-line").textContent = lines.join(" · ");
   }
 
   function renderHealth(h) {
@@ -410,7 +457,26 @@
       { label: "Input", num: true, fmt: function (r) { return fmtV(r.vin); } },
       { label: "Output", num: true, fmt: function (r) { return fmtV(r.vout); } },
       { label: "Load", num: true, fmt: function (r) { return fmtPct(r.load); } }], h.points];
-    ["charge", "volts"].forEach(function (k) {
+    lineChart($("chart-vbat"), Object.assign({}, common, { label: "Battery pack voltage",
+      empty: "No battery-pack readings for this range (they need addon v1.3.0).",
+      series: [{ key: "vbat", label: "Pack", color: cssVar("--series-1"), fmt: fmtV2 }] }));
+    lineChart($("chart-cells"), Object.assign({}, common, { label: "Lowest and highest cell voltage",
+      empty: "No cell readings for this range (they need addon v1.3.0).",
+      series: [{ key: "cell_min", label: "Lowest", color: cssVar("--series-1"), fmt: fmtV3 },
+               { key: "cell_max", label: "Highest", color: cssVar("--series-2"), fmt: fmtV3 }] }));
+    lineChart($("chart-current"), Object.assign({}, common, { label: "Charge and discharge current, raw",
+      empty: "No current readings for this range (they need addon v1.3.0).",
+      series: [{ key: "chg", label: "Charging", color: cssVar("--series-1"), fmt: fmtRaw },
+               { key: "dis", label: "Discharging", color: cssVar("--series-2"), fmt: fmtRaw }] }));
+    state.tables.pack = [[{ label: "Time", fmt: function (r) { return dt(r.t); } },
+      { label: "Pack", num: true, fmt: function (r) { return fmtV2(r.vbat); } },
+      { label: "Lowest cell", num: true, fmt: function (r) { return fmtV3(r.cell_min); } },
+      { label: "Highest cell", num: true, fmt: function (r) { return fmtV3(r.cell_max); } },
+      { label: "DC input", num: true, fmt: function (r) { return fmtV2(r.vdc); } },
+      { label: "Charging (raw)", num: true, fmt: function (r) { return fmtRaw(r.chg); } },
+      { label: "Discharging (raw)", num: true, fmt: function (r) { return fmtRaw(r.dis); } },
+      { label: "Temp.", num: true, fmt: function (r) { return r.temp == null ? "–" : Math.round(r.temp) + " °C"; } }], h.points];
+    ["charge", "volts", "pack"].forEach(function (k) {
       var box = $("table-" + k); if (!box.hidden) dataTable(box, state.tables[k][0], state.tables[k][1]);
     });
   }

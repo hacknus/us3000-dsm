@@ -218,5 +218,93 @@ last = con.execute("SELECT detail FROM events WHERE kind='TEST_RESULT' ORDER BY 
 check(last == "none → Done and passed", "first-ever test result is logged (%s)" % last)
 con.close()
 
+# Low-battery logic row of the health panel (addon 1.3.0 reads the 0x71 vendor report).
+V = {"battery.charge.low": "20", "driver.flag.us3000_frames": "enabled",
+     "experimental.us3000.firmware": "3.7"}
+for status, level in (("ok", "ok"), ("stale", "critical"), ("waiting", "warning"),
+                      ("unsupported-model", "warning"), (None, "warning")):
+    v = dict(V)
+    if status:
+        v["experimental.us3000.frame.status"] = status
+        v["experimental.us3000.frame.age"] = "42"
+    got = ucore.lb_check(v)[0]
+    check(got == level, "lb_check frames %s -> %s (got %s)" % (status, level, got))
+check(ucore.lb_check({"driver.flag.ignorelb": "enabled", "battery.charge": "0",
+                      "battery.charge.low": "20"})[0] == "critical",
+      "old ignorelb setup with the charge stuck at 0 is flagged")
+check(ucore.lb_check({"driver.flag.ignorelb": "enabled", "battery.charge": "80",
+                      "battery.charge.low": "20"})[0] == "ok", "ignorelb with a live charge is fine")
+check(ucore.lb_check({})[0] == "warning", "no LB logic at all is a warning")
+
+# ---- vendor-report fields (addon 1.3.0): migration, recording, events, estimate
+import sqlite3  # noqa: E402
+old = os.path.join(tmp, "old.db")
+oc = sqlite3.connect(old)
+oc.executescript(ucore.SCHEMA +   # the schema before the pack columns
+                 "INSERT INTO samples VALUES (1, 'OL', 100, NULL, 12, 12, 1);")
+oc.commit(); oc.close()
+code, body = webapi.handle({"action": "history", "range": "30d"}, old, now=1000)
+check(code == 200 and body["points"][0]["vbat"] is None, "history works on a not-yet-migrated database")
+con = ucore.db_open(old)
+cols = {r[1] for r in con.execute("PRAGMA table_info(samples)")}
+check({c for c, _ in ucore.PACK_COLS} <= cols, "db_open adds the pack columns to an old database")
+check(con.execute("SELECT charge FROM samples WHERE ts=1").fetchone()[0] == 100, "old rows survive the migration")
+con.close()
+
+
+def pack_ups(status, charge, fs="ok", pack="13.20"):
+    v = ups(status, charge)
+    v.update({"driver.flag.us3000_frames": "enabled", "battery.voltage": pack,
+              "experimental.us3000.frame.status": fs, "experimental.us3000.frame.age": "12",
+              "experimental.us3000.input.voltage": "0.26",
+              "experimental.us3000.charge.current.raw": "0",
+              "experimental.us3000.discharge.current.raw": "10",
+              "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30"})
+    for i, mv in enumerate(("3.301", "3.295", "3.299", "3.298")):
+        v["experimental.us3000.cell%d.voltage" % (i + 1)] = mv
+    return v
+
+
+check(ucore.pack_of(pack_ups("OB", 90, fs="stale"))["vbat"] is None, "stale frames are not recorded")
+p = ucore.pack_of(pack_ups("OB", 90))
+check(p["vbat"] == 13.2 and p["cell_min"] == 3.295 and p["cell_max"] == 3.301 and p["temp"] == 30
+      and p["dis"] == 10 and p["vdc"] == 0.26, "pack_of reads the vendor-report vars: %s" % p)
+
+pdb = os.path.join(tmp, "pack.db")
+pclock = Clock(1_900_000_000)
+con = ucore.db_open(pdb)
+c5 = collector.Collector(con, health=lambda v, e: {"level": "ok", "checks": []}, clock=pclock)
+c5.startup()
+seq = [(60, pack_ups("OL", 100, fs="waiting")), (60, pack_ups("OL", 100))]
+chg = 100
+for i in range(10):       # 10 min on battery, 1 % per minute
+    chg -= 1
+    seq.append((60, pack_ups("OB", chg, pack="%.2f" % (13.2 - i * 0.02))))
+seq.append((30, pack_ups("OB", chg, fs="stale")))
+seq.append((30, pack_ups("OB", chg)))
+run(c5, pclock, seq)
+row = con.execute("SELECT vbat, cell_min, dis FROM samples WHERE vbat IS NOT NULL ORDER BY ts DESC LIMIT 1").fetchone()
+check(row is not None and row["cell_min"] == 3.295 and row["dis"] == 10, "collector stores pack readings")
+kinds = [(r["kind"], r["detail"]) for r in con.execute(
+    "SELECT kind, detail FROM events WHERE kind LIKE 'BATTERY_REPORT%' ORDER BY id")]
+check([k for k, _ in kinds] == ["BATTERY_REPORT_OK", "BATTERY_REPORT_LOST", "BATTERY_REPORT_OK"],
+      "battery report events: first reading, lost, back (%s)" % kinds)
+check("first reading" in kinds[0][1] and "12s" in kinds[1][1], "report event details: %s" % kinds)
+con.close()
+
+ucore.nut_list_vars = lambda: pack_ups("OB", chg)
+code, body = webapi.handle({"action": "status"}, pdb, now=pclock.t)
+e = body["estimate"]
+check(e and e["ready"] and 0.75 <= e["rate_per_min"] <= 1.05, "estimate: drain rate about 1 %%/min, less the minute without data (%s)" % e)
+check(e and 70 * 60 <= e["to_low"] <= 95 * 60 and e["to_empty"] > e["to_low"],
+      "estimate: time to LB and to empty (%s)" % e)
+check(body["live"]["experimental.us3000.cell1.voltage"] == "3.301", "status passes vendor-report vars")
+ucore.nut_list_vars = lambda: pack_ups("OL", chg)
+code, body = webapi.handle({"action": "status"}, pdb, now=pclock.t)
+check(body["estimate"] is None, "no estimate on mains")
+code, body = webapi.handle({"action": "history", "range": "1h"}, pdb, now=pclock.t)
+check(any(pt["vbat"] for pt in body["points"]) and any(pt["dis"] for pt in body["points"]),
+      "history carries pack voltage and current")
+
 print("\n%d failure(s)" % len(fails))
 sys.exit(1 if fails else 0)

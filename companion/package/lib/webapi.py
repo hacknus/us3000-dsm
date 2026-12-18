@@ -21,7 +21,12 @@ LIVE_KEYS = ["ups.status", "battery.charge", "battery.charge.low", "battery.runt
              "input.voltage", "output.voltage", "ups.load", "ups.beeper.status",
              "device.mfr", "device.model", "device.serial", "driver.version",
              "driver.parameter.subdriver", "ups.delay.shutdown", "ups.delay.start",
-             "ups.test.result"]
+             "ups.test.result", "battery.voltage"]
+# Vendor report 0x71 (addon 1.3.0+); absent with older addons.
+PACK_KEYS = ["frame.status", "frame.age", "firmware", "cell1.voltage", "cell2.voltage",
+             "cell3.voltage", "cell4.voltage", "input.voltage", "output.voltage",
+             "charge.current.raw", "discharge.current.raw", "temperature1", "temperature2",
+             "lb.reason"]
 # What the app offers; us3000-ctl has the final say and refuses anything else.
 CONTROL_CMDS = {"beeper.enable", "beeper.disable", "beeper.mute",
                 "test.battery.start.quick", "test.battery.start.deep", "test.battery.stop"}
@@ -37,11 +42,39 @@ def _since(con, now):
     return row["t"] if row and row["t"] else now
 
 
+def estimate(con, now, live):
+    """Time left on battery from the charge trend of the current outage.
+
+    Uses the first and latest charge readings since the outage began; needs at
+    least 2 points of drop over 2 minutes, because the charge moves in whole %.
+    Assumes the load stays as it was, so it's a rough guide."""
+    if not live or "OB" not in (live.get("ups.status") or "").split():
+        return None
+    o = con.execute("SELECT start_ts FROM outages WHERE end_ts IS NULL "
+                    "ORDER BY id DESC LIMIT 1").fetchone()
+    if o is None:
+        return None
+    rows = con.execute("SELECT ts, charge FROM samples WHERE ts >= ? AND charge IS NOT NULL "
+                       "ORDER BY ts", (o["start_ts"],)).fetchall()
+    if len(rows) < 2:
+        return None
+    (t0, c0), (t1, c1) = (rows[0]["ts"], rows[0]["charge"]), (rows[-1]["ts"], rows[-1]["charge"])
+    if c0 - c1 < 2 or t1 - t0 < 120:
+        return {"ready": False}
+    rate = (c0 - c1) / float(t1 - t0)            # % per second
+    low = ucore.num(live, "battery.charge.low") or 0
+    return {"ready": True, "rate_per_min": round(rate * 60, 3),
+            "to_low": max(0, int((c1 - low) / rate)), "to_empty": int(c1 / rate),
+            "since": t0}
+
+
 def status(con, now):
     try:
         v = ucore.nut_list_vars()
         live = {k: v.get(k) for k in LIVE_KEYS}
         live["battery.runtime"] = ucore.runtime_of(v)
+        live.update({ucore.XP + k: v.get(ucore.XP + k) for k in PACK_KEYS})
+        live["driver.flag.us3000_frames"] = v.get("driver.flag.us3000_frames")
         err = None
     except ucore.NutError as e:
         live, err = None, str(e)
@@ -56,6 +89,7 @@ def status(con, now):
         "controls": controls,
         "now": now,
         "live": live,
+        "estimate": estimate(con, now, live),
         "comm_error": err,
         "since": _since(con, now),
         "health": ucore.meta_get(con, "health"),
@@ -67,9 +101,17 @@ def status(con, now):
 def history(con, now, rng):
     span, bucket = RANGES.get(rng, RANGES["24h"])
     start = now - span
+    # The collector adds the pack columns to older databases at its next start;
+    # until then this read-only connection may not see them.
+    have = {r[1] for r in con.execute("PRAGMA table_info(samples)")}
+    agg = {"vbat": "AVG", "vdc": "AVG", "cell_min": "MIN", "cell_max": "MAX",
+           "chg": "AVG", "dis": "AVG", "temp": "AVG"}
+    pack_sql = "".join("%s(%s) AS %s, " % (f, c, c) if c in have else "NULL AS %s, " % c
+                       for c, f in agg.items())
     rows = con.execute(
         "SELECT (ts / ?) * ? AS t, AVG(charge) AS charge, MIN(charge) AS charge_min, "
         "AVG(vin) AS vin, AVG(vout) AS vout, AVG(load) AS load, "
+        + pack_sql + 
         "MAX(status LIKE '%OB%') AS ob, MAX(status = 'NOCOMM') AS nocomm "
         "FROM samples WHERE ts >= ? GROUP BY t ORDER BY t",
         (bucket, bucket, start)).fetchall()

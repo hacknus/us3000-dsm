@@ -135,6 +135,22 @@ class Collector:
                     self.event(now, kind, "%s → %s" % (prev, val))
                 ucore.meta_set(self.con, "last:" + var, val)
 
+        # The vendor battery report (addon 1.3.0+): log when it stops or recovers.
+        fs = v.get(ucore.XP + "frame.status")
+        prev_fs = ucore.meta_get(self.con, "last:frame.status")
+        if fs is not None and fs != prev_fs:
+            if fs == "ok":
+                self.event(now, "BATTERY_REPORT_OK",
+                           "charge %s%%, pack %s V" % (_fmt(charge), v.get("battery.voltage", "?"))
+                           if prev_fs not in (None, "waiting") else "first reading: charge %s%%" % _fmt(charge))
+            elif fs == "stale":
+                self.event(now, "BATTERY_REPORT_LOST",
+                           "no battery report from the UPS for %ss: charge unknown"
+                           % v.get(ucore.XP + "frame.age", "?"))
+            elif fs != "waiting":
+                self.event(now, "BATTERY_REPORT_LOST", "battery report: %s" % fs)
+            ucore.meta_set(self.con, "last:frame.status", fs)
+
         if "RB" in flags and not self.rb_reported:
             self.event(now, "REPLACE_BATTERY", "the UPS reports its battery needs replacing")
             self.rb_reported = True
@@ -145,11 +161,13 @@ class Collector:
 
         every = SAMPLE_EVERY_OB if on_batt else SAMPLE_EVERY
         if status != self.last_status or now - self.last_sample >= every:
+            pack = ucore.pack_of(v)
+            cols = ["ts", "status", "charge", "runtime", "vin", "vout", "load"] + list(pack)
             self.con.execute(
-                "INSERT OR REPLACE INTO samples(ts, status, charge, runtime, vin, vout, load) "
-                "VALUES(?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO samples(%s) VALUES(%s)"
+                % (", ".join(cols), ", ".join("?" * len(cols))),
                 (now, status, charge, runtime, ucore.num(v, "input.voltage"),
-                 ucore.num(v, "output.voltage"), ucore.num(v, "ups.load")))
+                 ucore.num(v, "output.voltage"), ucore.num(v, "ups.load")) + tuple(pack.values()))
             self.last_sample = now
         self.last_status = status
         ucore.meta_set(self.con, "last_poll", now)

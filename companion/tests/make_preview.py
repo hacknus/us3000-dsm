@@ -31,8 +31,12 @@ while t <= now:
     else:
         charge = min(100, charge + 0.4)
         st, vin = "OL DISCHRG" + (" CHRG" if charge < 100 else ""), 12.0 + random.uniform(-0.05, 0.05)
-    con.execute("INSERT INTO samples VALUES(?,?,?,?,?,?,?)",
-                (t, st, round(charge), None, vin, 12.0, 1 + (1 if math.sin(t / 7200) > 0.9 else 0)))
+    cell = 3.0 + 0.0022 * charge + random.uniform(-0.002, 0.002)   # LiFePO4-ish, no load
+    con.execute("INSERT INTO samples(ts, status, charge, runtime, vin, vout, load, vbat, vdc, "
+                "cell_min, cell_max, chg, dis, temp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (t, st, round(charge), None, vin, 12.0, 1 + (1 if math.sin(t / 7200) > 0.9 else 0),
+                 round(4 * cell, 3), 0.26 if ob else 12.47, round(cell - 0.004, 3), round(cell + 0.003, 3),
+                 0 if ob else (15 if charge < 100 else 1), 10 if ob else 0, 27 if ob else 25))
     t += 300 if not ob else 30
 for o in outs:
     end = o[0] + o[1] * 60
@@ -65,11 +69,28 @@ ucore.nut_list_vars = lambda: {"ups.status": "OL DISCHRG", "battery.charge": "10
                                "battery.runtime": "65535", "input.voltage": "12.0", "output.voltage": "12.0",
                                "ups.load": "1", "ups.beeper.status": "disabled", "device.mfr": "UGREEN",
                                "device.model": "US3000", "device.serial": "SN00000", "driver.version": "2.8.5",
-                               "driver.parameter.subdriver": "MGE", "ups.test.result": "Done and passed"}
+                               "driver.parameter.subdriver": "MGE", "ups.test.result": "Done and passed",
+                               "battery.voltage": "12.83", "driver.flag.us3000_frames": "enabled",
+                               "experimental.us3000.frame.status": "ok", "experimental.us3000.frame.age": "1",
+                               "experimental.us3000.firmware": "3.7",
+                               "experimental.us3000.cell1.voltage": "3.196", "experimental.us3000.cell2.voltage": "3.190",
+                               "experimental.us3000.cell3.voltage": "3.193", "experimental.us3000.cell4.voltage": "3.192",
+                               "experimental.us3000.input.voltage": "12.47", "experimental.us3000.output.voltage": "12.89",
+                               "experimental.us3000.charge.current.raw": "15",
+                               "experimental.us3000.discharge.current.raw": "0",
+                               "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30"}
 if os.environ.get("PREVIEW_STATE") == "ob":   # render the on-battery look too
     _live = ucore.nut_list_vars()
     _live.update({"ups.status": "OB DISCHRG", "battery.charge": "34", "battery.runtime": "540",
-                  "input.voltage": "0.0"})
+                  "input.voltage": "0.0", "battery.voltage": "12.61",
+                  "experimental.us3000.input.voltage": "0.26",
+                  "experimental.us3000.charge.current.raw": "0",
+                  "experimental.us3000.discharge.current.raw": "10"})
+    # an outage in progress, so the time-left estimate shows
+    con.execute("INSERT INTO outages(start_ts, start_charge, min_charge) VALUES(?, 100, 34)", (now - 1980,))
+    con.executemany("INSERT OR REPLACE INTO samples(ts, status, charge) VALUES(?, 'OB DISCHRG', ?)",
+                    [(now - 1980 + i * 60, 100 - 2 * i) for i in range(34)])
+    con.commit()
     ucore.nut_list_vars = lambda: _live
 ucore.ctl_call = lambda req, timeout=20.0, path=None: {
     "ok": True, "version": "1.2.0", "allowed": sorted(webapi.CONTROL_CMDS)}

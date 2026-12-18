@@ -1,0 +1,5 @@
+# UGREEN US3000 (2b89:ffff, TB), firmware V3.7: input report 0x71, 64 bytes.
+# Captured with hidapi hid_read() on macOS, on battery with no load.
+# Expected: charge 100 %, pack 12992 mV, cells 3237/3231/3235/3234 mV,
+#           aux 13054 mV, temperatures 25/30, current raw 10, firmware 3.7.
+71 03 07 01 02 02 02 06 00 02 00 00 a0 00 00 00 01 05 00 00 00 1b 32 fe 00 0f 19 1e 00 00 00 00 0a 32 c0 0c a5 0c 9f 0c a3 0c a2 00 64 18 30 00 00 00 00 00 00 00 00 01 00 03 07 00 00 00 00 00
