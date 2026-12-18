@@ -1,13 +1,13 @@
 # Builds us3000.addon (static x86_64 NUT driver + install.sh + us3000-ctl) and
 # the companion .spk, and runs the offline tests.
-#   push / pull request / manual run -> files under the run's "Artifacts"
+#   push to any branch / pull request / manual run -> files under the run's "Artifacts"
 #   tag v*                           -> also a DRAFT release with both files,
 #                                       to review and publish by hand
 name: build
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

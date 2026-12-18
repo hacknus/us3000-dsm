@@ -352,7 +352,7 @@ show as a critical error, not as green.
 
 ## Build from source
 
-**With GitHub Actions** (`.github/workflows/build.yml`): every push to `main`,
+**With GitHub Actions** (`.github/workflows/build.yml`): every push (any branch),
 pull request or manual run (**Actions → build → Run workflow**) builds
 `us3000.addon` and the companion `.spk` and runs the offline tests. Download
 both from the run's **Artifacts** (a zip, with `SHA256SUMS`). Pushing a tag
