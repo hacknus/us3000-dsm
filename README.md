@@ -218,7 +218,7 @@ by `-x us3000_frames`.
 - **Published values.** `battery.charge` (`[44]`) and `battery.voltage`
   (`[33..34]`, mV). Also, under `experimental.us3000.*`: the four cell
   voltages, the DC input voltage (`[16..17]`, about 12.5 V on mains and 0.3 V on
-  battery), the output voltage, two temperatures, raw charge (`[30]`) and
+  battery), a second battery-rail voltage (it tracks the pack, so it isn't the 12 V output, despite the variable name `output.voltage`), two temperatures, raw charge (`[30]`) and
   discharge (`[32]`) currents (units not yet known), the firmware, and the
   frame's status and age. The standard field's 0% is never published. The
   field map comes from two captures without load, one on battery and one on

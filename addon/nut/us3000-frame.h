@@ -26,7 +26,7 @@
 #define US3000_OFF_FW_MINOR	2	/* 0x07 on V3.7, 0x03 on V3.3 */
 #define US3000_OFF_IN_MV	16	/* BE u16, DC input mV: ~12.47 V on mains, ~0.26 V on battery */
 #define US3000_OFF_IN2_MV	18	/* BE u16, second input-side mV: ~12.40 V on mains, 0 on battery */
-#define US3000_OFF_AUX_MV	22	/* BE u16, output voltage: 13.05 V on battery, 12.89 V on mains */
+#define US3000_OFF_AUX_MV	22	/* BE u16, NOT the 12 V output: pack voltage + 60..90 mV in every frame (13.05 V on battery, 12.89 V on mains, 16.4 V on a full pack) */
 #define US3000_OFF_TEMP1	26	/* deg C (medium confidence) */
 #define US3000_OFF_TEMP2	27	/* deg C (medium confidence) */
 #define US3000_OFF_CHG_CUR	30	/* charge current, unit unknown: 13..19 on mains, 0 on battery */
