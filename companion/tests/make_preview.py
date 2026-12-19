@@ -31,12 +31,13 @@ while t <= now:
     else:
         charge = min(100, charge + 0.4)
         st, vin = "OL DISCHRG" + (" CHRG" if charge < 100 else ""), 12.0 + random.uniform(-0.05, 0.05)
-    cell = 3.0 + 0.0022 * charge + random.uniform(-0.002, 0.002)   # LiFePO4-ish, no load
+    cell = 3.3 + 0.009 * charge + random.uniform(-0.002, 0.002)   # 18650 Li-ion: ~3.3 V empty, 4.2 V full
     con.execute("INSERT INTO samples(ts, status, charge, runtime, vin, vout, load, vbat, vdc, "
-                "cell_min, cell_max, chg, dis, temp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "cell_min, cell_max, chg, dis, temp, b43, b44) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (t, st, round(charge), None, vin, 12.0, 1 + (1 if math.sin(t / 7200) > 0.9 else 0),
                  round(4 * cell, 3), 0.26 if ob else 12.47, round(cell - 0.004, 3), round(cell + 0.003, 3),
-                 0 if ob else (15 if charge < 100 else 1), 10 if ob else 0, 27 if ob else 25))
+                 0 if ob else (15 if charge < 100 else 1), 10 if ob else 0, 27 if ob else 25,
+                 round(charge), round(charge) if charge < 100 else 95))
     t += 300 if not ob else 30
 for o in outs:
     end = o[0] + o[1] * 60
@@ -54,7 +55,7 @@ con.executemany("INSERT INTO events(ts,kind,detail) VALUES(?,?,?)", ev)
 ucore.meta_set(con, "last_poll", now - 3)
 ucore.meta_set(con, "health", {"level": "warning" if os.environ.get("PREVIEW_WARN") else "ok", "checked_at": now - 20, "addon_log": None, "checks": [
     {"name": "US3000 on USB", "level": "ok", "detail": "2b89:ffff"},
-    {"name": "Addon at this boot", "level": "ok", "detail": "v1.2.0 ran at this boot (late mode, 2026-10-21 19:58:02)"},
+    {"name": "Addon at this boot", "level": "ok", "detail": "v1.3.3 ran at this boot (boot mode, 2026-10-21 19:58:02)"},
     {"name": "Addon wrapper", "level": "ok", "detail": "/usr/bin/usbhid-ups is the us3000 wrapper"},
     {"name": "Driver process", "level": "ok", "detail": "/usr/lib/us3000/usbhid-ups"},
     {"name": "Driver version", "level": "ok", "detail": "NUT 2.8.5, subdriver MGE"},
@@ -65,24 +66,28 @@ ucore.meta_set(con, "health", {"level": "warning" if os.environ.get("PREVIEW_WAR
     {"name": "Control service", "level": "ok", "detail": "us3000-ctl v1.2.0 (beeper, battery test)"}]})
 con.commit()
 
-ucore.nut_list_vars = lambda: {"ups.status": "OL DISCHRG", "battery.charge": "100", "battery.charge.low": "20",
+ucore.nut_list_vars = lambda: {"ups.status": "OL DISCHRG", "battery.charge": "95", "battery.charge.low": "20",
                                "battery.runtime": "65535", "input.voltage": "12.0", "output.voltage": "12.0",
                                "ups.load": "1", "ups.beeper.status": "disabled", "device.mfr": "UGREEN",
                                "device.model": "US3000", "device.serial": "SN00000", "driver.version": "2.8.5",
                                "driver.parameter.subdriver": "MGE", "ups.test.result": "Done and passed",
-                               "battery.voltage": "12.83", "driver.flag.us3000_frames": "enabled",
+                               "battery.voltage": "16.36", "driver.flag.us3000_frames": "enabled",
                                "experimental.us3000.frame.status": "ok", "experimental.us3000.frame.age": "1",
                                "experimental.us3000.firmware": "3.7",
-                               "experimental.us3000.cell1.voltage": "3.196", "experimental.us3000.cell2.voltage": "3.190",
-                               "experimental.us3000.cell3.voltage": "3.193", "experimental.us3000.cell4.voltage": "3.192",
+                               "experimental.us3000.cell1.voltage": "4.073", "experimental.us3000.cell2.voltage": "4.070",
+                               "experimental.us3000.cell3.voltage": "4.068", "experimental.us3000.cell4.voltage": "4.068",
                                "experimental.us3000.input.voltage": "12.47", "experimental.us3000.output.voltage": "12.89",
                                "experimental.us3000.charge.current.raw": "15",
                                "experimental.us3000.discharge.current.raw": "0",
-                               "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30"}
+                               "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30",
+                               "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95"}
 if os.environ.get("PREVIEW_STATE") == "ob":   # render the on-battery look too
     _live = ucore.nut_list_vars()
     _live.update({"ups.status": "OB DISCHRG", "battery.charge": "34", "battery.runtime": "540",
-                  "input.voltage": "0.0", "battery.voltage": "12.61",
+                  "input.voltage": "0.0", "battery.voltage": "14.40",
+                  "experimental.us3000.cell1.voltage": "3.604", "experimental.us3000.cell2.voltage": "3.600",
+                  "experimental.us3000.cell3.voltage": "3.598", "experimental.us3000.cell4.voltage": "3.598",
+                  "experimental.us3000.byte43": "34", "experimental.us3000.byte44": "34",
                   "experimental.us3000.input.voltage": "0.26",
                   "experimental.us3000.charge.current.raw": "0",
                   "experimental.us3000.discharge.current.raw": "10"})
