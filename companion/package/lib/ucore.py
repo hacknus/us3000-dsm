@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 # Columns added after the first release; db_open adds them to older databases.
 # All come from the vendor report 0x71 (addon 1.3.0+) and stay NULL without it.
 PACK_COLS = (("vbat", "REAL"), ("vdc", "REAL"), ("cell_min", "REAL"),
-             ("cell_max", "REAL"), ("chg", "REAL"), ("dis", "REAL"), ("temp", "REAL"))
+             ("cell_max", "REAL"), ("chg", "REAL"), ("dis", "REAL"), ("temp", "REAL"),
+             ("b43", "REAL"), ("b44", "REAL"))
 XP = "experimental.us3000."
 
 
@@ -106,7 +107,8 @@ def pack_of(vars_):
                cell_min=min(cells) if cells else None, cell_max=max(cells) if cells else None,
                chg=num(vars_, XP + "charge.current.raw"),
                dis=num(vars_, XP + "discharge.current.raw"),
-               temp=max(temps) if temps else None)
+               temp=max(temps) if temps else None,
+               b43=num(vars_, XP + "byte43"), b44=num(vars_, XP + "byte44"))
     return out
 
 

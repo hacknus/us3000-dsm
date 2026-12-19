@@ -259,7 +259,8 @@ def pack_ups(status, charge, fs="ok", pack="13.20"):
               "experimental.us3000.input.voltage": "0.26",
               "experimental.us3000.charge.current.raw": "0",
               "experimental.us3000.discharge.current.raw": "10",
-              "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30"})
+              "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30",
+              "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95"})
     for i, mv in enumerate(("3.301", "3.295", "3.299", "3.298")):
         v["experimental.us3000.cell%d.voltage" % (i + 1)] = mv
     return v
@@ -268,7 +269,8 @@ def pack_ups(status, charge, fs="ok", pack="13.20"):
 check(ucore.pack_of(pack_ups("OB", 90, fs="stale"))["vbat"] is None, "stale frames are not recorded")
 p = ucore.pack_of(pack_ups("OB", 90))
 check(p["vbat"] == 13.2 and p["cell_min"] == 3.295 and p["cell_max"] == 3.301 and p["temp"] == 30
-      and p["dis"] == 10 and p["vdc"] == 0.26, "pack_of reads the vendor-report vars: %s" % p)
+      and p["dis"] == 10 and p["vdc"] == 0.26 and p["b43"] == 98 and p["b44"] == 95,
+      "pack_of reads the vendor-report vars: %s" % p)
 
 pdb = os.path.join(tmp, "pack.db")
 pclock = Clock(1_900_000_000)

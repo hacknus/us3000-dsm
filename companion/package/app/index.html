@@ -67,11 +67,14 @@
         <div><dt>Temperature</dt><dd id="pk-temp">–</dd></div>
         <div><dt>Charging <span class="tag" title="Raw reading; the unit is not known yet">raw</span></dt><dd id="pk-chg">–</dd></div>
         <div><dt>Discharging <span class="tag" title="Raw reading; the unit is not known yet">raw</span></dt><dd id="pk-dis">–</dd></div>
+        <div><dt>Byte 43 <span class="tag" title="Unknown byte of the vendor report, logged to find out which one is the real charge">raw</span></dt><dd id="pk-b43">–</dd></div>
+        <div><dt>Byte 44 <span class="tag" title="The byte the driver reports as battery.charge; it may not be the live charge">raw</span></dt><dd id="pk-b44">–</dd></div>
       </dl>
       <div class="cells" id="cells" aria-label="Cell voltages"></div>
     </div>
     <p class="note" id="pack-note">Currents are shown as the UPS reports them; their unit isn't known yet.
-      Cells are LiFePO4: about 3.2–3.4 V in use, low-battery backstop at 2.9 V.</p>
+      Bytes 43 and 44 are logged to find out which one is the real charge (see the table).
+      Cells are 18650 Li-ion: 4.2 V full, about 3.0 V empty, low-battery backstop at 2.9 V.</p>
   </section>
 
   <section class="card" id="controls">

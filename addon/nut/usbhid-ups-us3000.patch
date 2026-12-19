@@ -40,10 +40,10 @@ index 4a916a6..4c4897c 100644
  
  /*
 diff --git a/drivers/usbhid-ups.c b/drivers/usbhid-ups.c
-index b08b0d5..3f510d4 100644
+index b08b0d5..ce083bd 100644
 --- a/drivers/usbhid-ups.c
 +++ b/drivers/usbhid-ups.c
-@@ -268,6 +268,355 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
+@@ -268,6 +268,360 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
  static double interval(void);
  #endif
  
@@ -219,6 +219,8 @@ index b08b0d5..3f510d4 100644
 +	dstate_delinfo("experimental.us3000.input.voltage");
 +	dstate_delinfo("experimental.us3000.charge.current.raw");
 +	dstate_delinfo("experimental.us3000.discharge.current.raw");
++	dstate_delinfo("experimental.us3000.byte43");
++	dstate_delinfo("experimental.us3000.byte44");
 +}
 +
 +/* Frames that stop coming don't come back by themselves (seen after hours
@@ -272,6 +274,9 @@ index b08b0d5..3f510d4 100644
 +		dstate_setinfo("experimental.us3000.input.voltage", "%.2f", f->in_mv / 1000.0);
 +		dstate_setinfo("experimental.us3000.charge.current.raw", "%u", f->charge_raw);
 +		dstate_setinfo("experimental.us3000.discharge.current.raw", "%u", f->discharge_raw);
++		/* Which of these two is the live charge isn't known yet: log both. */
++		dstate_setinfo("experimental.us3000.byte43", "%u", f->raw43);
++		dstate_setinfo("experimental.us3000.byte44", "%u", f->charge);
 +		dstate_setinfo("experimental.us3000.firmware", "%u.%u", f->fw_major, f->fw_minor);
 +		dstate_setinfo("experimental.us3000.frame.status", "ok");
 +		if (us3000_stale_logged) {
@@ -399,7 +404,7 @@ index b08b0d5..3f510d4 100644
  /* global variables */
  HIDDesc_t	*pDesc = NULL;		/* parsed Report Descriptor */
  reportbuf_t	*reportbuf = NULL;	/* buffer for most recent reports */
-@@ -1365,6 +1714,15 @@ void upsdrv_makevartable(void)
+@@ -1365,6 +1719,15 @@ void upsdrv_makevartable(void)
  		"Don't use polling, only use interrupt pipe");
  	addvar(VAR_VALUE, "interruptsize",
  		"Number of bytes to read from interrupt pipe");
@@ -415,7 +420,7 @@ index b08b0d5..3f510d4 100644
  	addvar(VAR_VALUE, HU_VAR_WAITBEFORERECONNECT,
  		"Seconds to wait before trying to reconnect");
  
-@@ -1474,6 +1832,7 @@ void upsdrv_updateinfo(void)
+@@ -1474,6 +1837,7 @@ void upsdrv_updateinfo(void)
  	} else {
  		evtCount = 0;
  		upsdebugx(1, "Not using interrupt pipe...");
@@ -423,7 +428,7 @@ index b08b0d5..3f510d4 100644
  	}
  
  	/* Process pending events (HID notifications on Interrupt pipe) */
-@@ -1539,7 +1898,20 @@ void upsdrv_updateinfo(void)
+@@ -1539,7 +1903,20 @@ void upsdrv_updateinfo(void)
  			return;
  	}
  
@@ -445,7 +450,7 @@ index b08b0d5..3f510d4 100644
  	buzzmode_commit();
  	status_commit();
  
-@@ -1566,6 +1938,18 @@ void upsdrv_initinfo(void)
+@@ -1566,6 +1943,18 @@ void upsdrv_initinfo(void)
  		analyze_mapping_usage();
  	}
  
@@ -464,7 +469,7 @@ index b08b0d5..3f510d4 100644
  	if (!ups_status)
  		upslogx(LOG_WARNING, "%s: No flag bits for 'ups.status' were explicitly reported; "
  			"it is possible a wrong 'subdriver' option was requested or detected "
-@@ -1816,6 +2200,8 @@ void upsdrv_initups(void)
+@@ -1816,6 +2205,8 @@ void upsdrv_initups(void)
  		hd->Vendor ? hd->Vendor : "unknown",
  		hd->Product ? hd->Product : "unknown");
  
@@ -473,7 +478,7 @@ index b08b0d5..3f510d4 100644
  	/* Later activate the relatively cosmetic tweaks */
  
  	/* Activate Cyberpower/APC tweaks */
-@@ -3130,6 +3516,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
+@@ -3130,6 +3521,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
  	const char	*nutvalue = NULL;
  	const char	*pType = (nut_debug_level > 0 && item->hiddata) ? HIDDataType(item->hiddata) : NULL;
  

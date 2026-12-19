@@ -44,6 +44,7 @@ int us3000_frame_decode(const unsigned char *buf, size_t len, us3000_frame_t *ou
 		return US3000_ERR_FIRMWARE;
 
 	out->charge = buf[US3000_OFF_CHARGE];
+	out->raw43 = buf[US3000_OFF_RAW43];
 	out->pack_mv = be16(buf + US3000_OFF_PACK_MV);
 	for (i = 0; i < US3000_CELLS; i++) {
 		out->cell_mv[i] = be16(buf + US3000_OFF_CELL_MV + 2 * i);

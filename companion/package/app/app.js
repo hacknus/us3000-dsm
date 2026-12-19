@@ -330,14 +330,16 @@
     $("pk-temp").textContent = t1 == null ? "–" : t1 + " / " + t2 + " °C";
     $("pk-chg").textContent = fmtRaw(num(v[XP + "charge.current.raw"]));
     $("pk-dis").textContent = fmtRaw(num(v[XP + "discharge.current.raw"]));
+    $("pk-b43").textContent = fmtRaw(num(v[XP + "byte43"]));
+    $("pk-b44").textContent = fmtRaw(num(v[XP + "byte44"]));
     var box = $("cells"); box.innerHTML = "";
     for (var i = 1; i <= 4; i++) {
       var c = num(v[XP + "cell" + i + ".voltage"]);
-      var cell = el("div", { "class": "cell", "data-level": c == null ? "" : c <= 2.9 ? "critical" : c <= 3.0 ? "warning" : "good" });
+      var cell = el("div", { "class": "cell", "data-level": c == null ? "" : c <= 2.9 ? "critical" : c <= 3.3 ? "warning" : "good" });
       cell.appendChild(el("div", {}, "Cell " + i));
       var bar = el("div", { "class": "bar" }), fill = el("div", { "class": "fill" });
-      // LiFePO4: 2.8 V empty ... 3.6 V full charge
-      fill.style.height = (c == null ? 0 : Math.max(2, Math.min(100, (c - 2.8) / 0.8 * 100))) + "%";
+      // 18650 Li-ion: 3.0 V empty ... 4.2 V full charge
+      fill.style.height = (c == null ? 0 : Math.max(2, Math.min(100, (c - 3.0) / 1.2 * 100))) + "%";
       bar.appendChild(fill); cell.appendChild(bar);
       cell.appendChild(el("div", { "class": "v" }, fmtV3(c)));
       box.appendChild(cell);
@@ -475,6 +477,8 @@
       { label: "DC input", num: true, fmt: function (r) { return fmtV2(r.vdc); } },
       { label: "Charging (raw)", num: true, fmt: function (r) { return fmtRaw(r.chg); } },
       { label: "Discharging (raw)", num: true, fmt: function (r) { return fmtRaw(r.dis); } },
+      { label: "Byte 43", num: true, fmt: function (r) { return fmtRaw(r.b43); } },
+      { label: "Byte 44", num: true, fmt: function (r) { return fmtRaw(r.b44); } },
       { label: "Temp.", num: true, fmt: function (r) { return r.temp == null ? "–" : Math.round(r.temp) + " °C"; } }], h.points];
     ["charge", "volts", "pack"].forEach(function (k) {
       var box = $("table-" + k); if (!box.hidden) dataTable(box, state.tables[k][0], state.tables[k][1]);

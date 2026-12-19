@@ -1,5 +1,6 @@
 # UGREEN US3000 (2b89:ffff, TB), firmware V3.7: input report 0x71, 64 bytes.
 # Logged by the driver (usbhid-ups syslog) on 2026-12-19 22:04, mains, battery 95 %.
 # Cells at 4.07 V: the pack is not LiFePO4 (max 3.65 V per cell).
-# Expected: charge 95 %, pack 16357 mV, cells 4073/4070/4068/4068 mV.
+# Expected: charge 95 %, pack 16357 mV, cells 4073/4070/4068/4068 mV,
+#           byte [43] = 98.
 71 03 07 01 02 02 16 26 70 00 00 00 60 00 00 00 2f e4 2f 95 03 63 40 38 02 44 1a 21 0b 00 00 00 0a 3f e5 0f e9 0f e6 0f e4 0f e4 62 5f 19 31 00 00 00 00 00 00 00 00 01 00 03 07 00 00 00 00 00

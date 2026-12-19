@@ -105,7 +105,7 @@ def history(con, now, rng):
     # until then this read-only connection may not see them.
     have = {r[1] for r in con.execute("PRAGMA table_info(samples)")}
     agg = {"vbat": "AVG", "vdc": "AVG", "cell_min": "MIN", "cell_max": "MAX",
-           "chg": "AVG", "dis": "AVG", "temp": "AVG"}
+           "chg": "AVG", "dis": "AVG", "temp": "AVG", "b43": "AVG", "b44": "AVG"}
     pack_sql = "".join("%s(%s) AS %s, " % (f, c, c) if c in have else "NULL AS %s, " % c
                        for c, f in agg.items())
     rows = con.execute(

@@ -223,6 +223,13 @@ by `-x us3000_frames`.
   frame's status and age. The standard field's 0% is never published. The
   field map comes from two captures without load, one on battery and one on
   mains (`addon/tests/fixtures/`).
+- **Which byte is the charge?** Unknown. The driver publishes `[44]` as
+  `battery.charge`, but on a real pack it read 100 for hours at 16.0–16.5 V and
+  then 95 for 5 hours, which doesn't look like a live charge. Byte `[43]` moved
+  with the pack voltage instead (88 at 16.0 V, 100 at 16.5 V, 98 at 16.4 V).
+  Addon 1.3.3 also publishes both as `experimental.us3000.byte43` / `byte44`,
+  and the companion records them (table under **Battery pack**), so a drain with
+  a load can show which one falls. The cells are 18650 Li-ion (4.2 V full).
 - **Low battery.** LB is set only **on battery** (from the standard status
   report). It triggers at charge ≤ `battery.charge.low`, at a pack voltage
   ≤ 12.0 V, or at any cell ≤ 2.9 V. The voltage limits are a backstop against a

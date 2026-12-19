@@ -90,12 +90,12 @@ static void test_fullpack(const unsigned char *a, size_t alen,
 
 	CHECK(alen == 64 && blen == 64);
 	CHECK(us3000_frame_decode(a, alen, &f) == US3000_OK);
-	CHECK(f.charge == 100 && f.pack_mv == 16001);
+	CHECK(f.charge == 100 && f.raw43 == 88 && f.pack_mv == 16001);
 	CHECK(f.cell_mv[0] == 3986 && f.cell_mv[1] == 3981);
 	CHECK(f.cell_mv[2] == 3977 && f.cell_mv[3] == 3980);
 
 	CHECK(us3000_frame_decode(b, blen, &f) == US3000_OK);
-	CHECK(f.charge == 95 && f.pack_mv == 16357);
+	CHECK(f.charge == 95 && f.raw43 == 98 && f.pack_mv == 16357);
 	CHECK(f.cell_mv[0] == 4073 && f.cell_mv[1] == 4070);
 	CHECK(f.cell_mv[2] == 4068 && f.cell_mv[3] == 4068);
 
