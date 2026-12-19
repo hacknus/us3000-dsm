@@ -40,10 +40,10 @@ index 4a916a6..4c4897c 100644
  
  /*
 diff --git a/drivers/usbhid-ups.c b/drivers/usbhid-ups.c
-index b08b0d5..ff76dd9 100644
+index b08b0d5..4ebc190 100644
 --- a/drivers/usbhid-ups.c
 +++ b/drivers/usbhid-ups.c
-@@ -268,6 +268,300 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
+@@ -268,6 +268,350 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
  static double interval(void);
  #endif
  
@@ -77,6 +77,14 @@ index b08b0d5..ff76dd9 100644
 +static int	us3000_stale_logged = 0;
 +static time_t	us3000_unknown_logged = 0;
 +static unsigned long	us3000_frames_ok = 0, us3000_frames_bad = 0;
++/* What the interrupt reads returned, so a stale warning says why. */
++static unsigned long	us3000_rd_timeout = 0, us3000_rd_error = 0, us3000_rd_other = 0;
++static int	us3000_rd_last_err = 0;
++static unsigned char	us3000_rd_other_id = 0;
++/* Recovery: with no frame for a while, re-open the device (as the core does
++ * after a lost connection). Backs off when it doesn't help. */
++static time_t	us3000_recover_at = 0;
++static unsigned	us3000_recover_tries = 0;
 +
 +static void us3000_log_raw(const char *why, const unsigned char *buf, size_t len)
 +{
@@ -105,8 +113,13 @@ index b08b0d5..ff76dd9 100644
 +	int		rc;
 +	char		why[96];
 +
-+	if (!us3000_active || len < 1 || buf[0] != US3000_REPORT_ID)
++	if (!us3000_active || len < 1)
 +		return;
++	if (buf[0] != US3000_REPORT_ID) {
++		us3000_rd_other++;
++		us3000_rd_other_id = buf[0];
++		return;
++	}
 +	upsdebug_hex(3, "us3000: 0x71 frame", buf, len);
 +
 +	if (!us3000_layout_known) {
@@ -119,6 +132,7 @@ index b08b0d5..ff76dd9 100644
 +		us3000_last = f;
 +		time(&us3000_last_ok);
 +		us3000_frames_ok++;
++		us3000_recover_tries = 0;
 +		upsdebugx(2, "us3000: charge %u%%, pack %u mV, cells %u/%u/%u/%u mV",
 +			f.charge, f.pack_mv, f.cell_mv[0], f.cell_mv[1], f.cell_mv[2], f.cell_mv[3]);
 +		return;
@@ -147,19 +161,31 @@ index b08b0d5..ff76dd9 100644
 +static void us3000_read_one(void)
 +{
 +	unsigned char	buf[US3000_FRAME_LEN];
-+	int		ret;
++	int		ret, tries;
 +
 +	if (!us3000_active || udev == HID_DEV_HANDLE_CLOSED)
 +		return;
 +
-+	ret = comm_driver->get_interrupt(udev, (usb_ctrl_charbuf)buf,
-+		(usb_ctrl_charbufsize)sizeof(buf), US3000_READ_TIMEOUT_MS);
-+	if (ret > 0)
-+		us3000_on_raw(buf, (size_t)ret);
-+	else if (ret < 0)
-+		upsdebugx(2, "us3000: interrupt read failed (%d)", ret);
-+	else
-+		upsdebugx(3, "us3000: no frame within %d ms", US3000_READ_TIMEOUT_MS);
++	/* Another report type may come first: keep reading until a 0x71
++	 * arrives (a few tries at most, the next poll continues). */
++	for (tries = 0; tries < 4; tries++) {
++		ret = comm_driver->get_interrupt(udev, (usb_ctrl_charbuf)buf,
++			(usb_ctrl_charbufsize)sizeof(buf), US3000_READ_TIMEOUT_MS);
++		if (ret > 0) {
++			us3000_on_raw(buf, (size_t)ret);
++			if (buf[0] == US3000_REPORT_ID)
++				return;
++		} else if (ret < 0) {
++			us3000_rd_error++;
++			us3000_rd_last_err = ret;
++			upsdebugx(2, "us3000: interrupt read failed (%d)", ret);
++			return;
++		} else {
++			us3000_rd_timeout++;
++			upsdebugx(3, "us3000: no frame within %d ms", US3000_READ_TIMEOUT_MS);
++			return;
++		}
++	}
 +}
 +
 +/* Update-loop read: only when the core isn't reading the pipe itself. */
@@ -191,6 +217,26 @@ index b08b0d5..ff76dd9 100644
 +	dstate_delinfo("experimental.us3000.input.voltage");
 +	dstate_delinfo("experimental.us3000.charge.current.raw");
 +	dstate_delinfo("experimental.us3000.discharge.current.raw");
++}
++
++/* Frames that stop coming don't come back by themselves (seen after hours
++ * of running). Re-open the device, which is what the core does after a lost
++ * connection: the next update cycle reconnects. Tries after 2x the stale
++ * timeout, then every minute; after five failures every 10 minutes. */
++static void us3000_recover(time_t now, time_t since)
++{
++	long	wait_s = (us3000_recover_tries >= 5) ? 600 : 60;
++
++	if (now - since <= 2 * us3000_stale_timeout)
++		return;
++	if (us3000_recover_at && now - us3000_recover_at < wait_s)
++		return;
++
++	us3000_recover_at = now;
++	us3000_recover_tries++;
++	upslogx(LOG_WARNING, "us3000: still no 0x71 frame after %ld s, re-opening the "
++		"USB device (attempt %u)", (long)(now - since), us3000_recover_tries);
++	hd = NULL;	/* upsdrv_updateinfo() reconnects on its next run */
 +}
 +
 +/* Publish the newest valid frame, or withhold the values if it is stale.
@@ -235,11 +281,15 @@ index b08b0d5..ff76dd9 100644
 +			us3000_last_ok ? "stale" : "waiting");
 +		if (!us3000_stale_logged && now - since > us3000_stale_timeout) {
 +			upslogx(LOG_WARNING, "us3000: no valid 0x71 frame for %ld s "
-+				"(%lu good, %lu rejected so far): battery.charge withheld, "
-+				"low battery can't be detected until frames return",
-+				(long)(now - since), us3000_frames_ok, us3000_frames_bad);
++				"(%lu good, %lu rejected so far; reads: %lu timed out, %lu failed "
++				"(last %d), %lu other reports (last id 0x%02x)): battery.charge "
++				"withheld, low battery can't be detected until frames return",
++				(long)(now - since), us3000_frames_ok, us3000_frames_bad,
++				us3000_rd_timeout, us3000_rd_error, us3000_rd_last_err,
++				us3000_rd_other, us3000_rd_other_id);
 +			us3000_stale_logged = 1;
 +		}
++		us3000_recover(now, since);
 +	}
 +	if (us3000_last_ok)
 +		dstate_setinfo("experimental.us3000.frame.age", "%ld", (long)(now - us3000_last_ok));
@@ -344,7 +394,7 @@ index b08b0d5..ff76dd9 100644
  /* global variables */
  HIDDesc_t	*pDesc = NULL;		/* parsed Report Descriptor */
  reportbuf_t	*reportbuf = NULL;	/* buffer for most recent reports */
-@@ -1365,6 +1659,15 @@ void upsdrv_makevartable(void)
+@@ -1365,6 +1709,15 @@ void upsdrv_makevartable(void)
  		"Don't use polling, only use interrupt pipe");
  	addvar(VAR_VALUE, "interruptsize",
  		"Number of bytes to read from interrupt pipe");
@@ -360,7 +410,7 @@ index b08b0d5..ff76dd9 100644
  	addvar(VAR_VALUE, HU_VAR_WAITBEFORERECONNECT,
  		"Seconds to wait before trying to reconnect");
  
-@@ -1474,6 +1777,7 @@ void upsdrv_updateinfo(void)
+@@ -1474,6 +1827,7 @@ void upsdrv_updateinfo(void)
  	} else {
  		evtCount = 0;
  		upsdebugx(1, "Not using interrupt pipe...");
@@ -368,7 +418,7 @@ index b08b0d5..ff76dd9 100644
  	}
  
  	/* Process pending events (HID notifications on Interrupt pipe) */
-@@ -1539,7 +1843,20 @@ void upsdrv_updateinfo(void)
+@@ -1539,7 +1893,20 @@ void upsdrv_updateinfo(void)
  			return;
  	}
  
@@ -390,7 +440,7 @@ index b08b0d5..ff76dd9 100644
  	buzzmode_commit();
  	status_commit();
  
-@@ -1566,6 +1883,18 @@ void upsdrv_initinfo(void)
+@@ -1566,6 +1933,18 @@ void upsdrv_initinfo(void)
  		analyze_mapping_usage();
  	}
  
@@ -409,7 +459,7 @@ index b08b0d5..ff76dd9 100644
  	if (!ups_status)
  		upslogx(LOG_WARNING, "%s: No flag bits for 'ups.status' were explicitly reported; "
  			"it is possible a wrong 'subdriver' option was requested or detected "
-@@ -1816,6 +2145,8 @@ void upsdrv_initups(void)
+@@ -1816,6 +2195,8 @@ void upsdrv_initups(void)
  		hd->Vendor ? hd->Vendor : "unknown",
  		hd->Product ? hd->Product : "unknown");
  
@@ -418,7 +468,7 @@ index b08b0d5..ff76dd9 100644
  	/* Later activate the relatively cosmetic tweaks */
  
  	/* Activate Cyberpower/APC tweaks */
-@@ -3130,6 +3461,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
+@@ -3130,6 +3511,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
  	const char	*nutvalue = NULL;
  	const char	*pType = (nut_debug_level > 0 && item->hiddata) ? HIDDataType(item->hiddata) : NULL;
  

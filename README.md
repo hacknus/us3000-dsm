@@ -230,6 +230,11 @@ by `-x us3000_frames`.
   `battery.charge` and `battery.voltage` are withdrawn, not shown as 0. A
   warning is logged and `experimental.us3000.frame.status` reads `stale`. A
   missing frame never raises LB; it also doesn't clear an LB already raised.
+  The warning also counts what the reads returned (timeouts, errors, other
+  report IDs). If frames stay away for twice that time, the driver re-opens the
+  USB device, then retries every minute (every 10 minutes after five tries),
+  and logs each attempt. A report of another type no longer costs a poll: the
+  driver keeps reading, up to four times, until a `0x71` arrives.
   While frames are missing on battery, nothing can detect a low battery. Keep
   DSM's timed safe mode (**UPS → Time before DSM enters Safe Mode**) as a
   backstop.
