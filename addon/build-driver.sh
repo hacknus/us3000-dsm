@@ -18,7 +18,9 @@ apk add -q build-base linux-headers libusb-dev pkgconf perl python3 curl patch
 cc -std=c99 -Wall -Wextra -Werror -I"${HERE}/nut" -o "${WORK}/test_frame" \
   "${HERE}/tests/test_frame.c" "${HERE}/nut/us3000-frame.c"
 "${WORK}/test_frame" "${HERE}/tests/fixtures/us3000-tb-v3.7-battery-noload.hex" \
-  "${HERE}/tests/fixtures/us3000-tb-v3.7-mains-noload.hex"
+  "${HERE}/tests/fixtures/us3000-tb-v3.7-mains-noload.hex" \
+  "${HERE}/tests/fixtures/us3000-tb-v3.7-mains-fullpack-16v.hex" \
+  "${HERE}/tests/fixtures/us3000-tb-v3.7-mains-fullpack-16v4.hex"
 
 cd "${WORK}"
 curl -sSLO "https://github.com/networkupstools/nut/releases/download/v${NUT_VERSION}/nut-${NUT_VERSION}.tar.gz"

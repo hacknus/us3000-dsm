@@ -32,7 +32,7 @@
 #define US3000_OFF_CHG_CUR	30	/* charge current, unit unknown: 13..19 on mains, 0 on battery */
 #define US3000_OFF_DIS_CUR	32	/* discharge current, unit unknown: 0..10 on battery, 0 on mains */
 #define US3000_OFF_PACK_MV	33	/* BE u16, battery pack mV */
-#define US3000_OFF_CELL_MV	35	/* 4 x BE u16, LiFePO4 cell mV */
+#define US3000_OFF_CELL_MV	35	/* 4 x BE u16, cell mV (3.2 V..4.1 V seen) */
 #define US3000_OFF_CHARGE	44	/* battery charge, % */
 #define US3000_OFF_FW_VER	57	/* [57]=major, [58]=minor: 03 07 on V3.7 */
 

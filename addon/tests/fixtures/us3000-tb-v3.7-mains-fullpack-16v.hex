@@ -1,0 +1,6 @@
+# UGREEN US3000 (2b89:ffff, TB), firmware V3.7: input report 0x71, 64 bytes.
+# Logged by the driver (usbhid-ups syslog) on 2026-12-19 15:04, mains, battery 100 %.
+# The pack was 1 mV above the old 16000 mV limit: the frame was rejected as
+# "implausible" and battery readings went missing for hours.
+# Expected: charge 100 %, pack 16001 mV, cells 3986/3981/3977/3980 mV.
+71 03 07 01 02 02 16 36 70 00 00 00 20 00 00 00 2f 1a 2e ca 03 5c 3e d7 02 59 1e 24 0b 02 a8 00 00 3e 81 0f 92 0f 8d 0f 89 0f 8c 58 64 1c 35 00 00 00 00 00 00 00 00 01 00 03 07 00 00 00 01 00

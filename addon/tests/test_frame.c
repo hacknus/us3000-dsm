@@ -2,7 +2,9 @@
  *   cc -std=c99 -Wall -Wextra -Iaddon/nut -o test_frame \
  *      addon/tests/test_frame.c addon/nut/us3000-frame.c
  *   ./test_frame addon/tests/fixtures/us3000-tb-v3.7-battery-noload.hex \
- *                addon/tests/fixtures/us3000-tb-v3.7-mains-noload.hex
+ *                addon/tests/fixtures/us3000-tb-v3.7-mains-noload.hex \
+ *                addon/tests/fixtures/us3000-tb-v3.7-mains-fullpack-16v.hex \
+ *                addon/tests/fixtures/us3000-tb-v3.7-mains-fullpack-16v4.hex
  * build-driver.sh runs it before building the driver.
  */
 #include <stdio.h>
@@ -77,6 +79,29 @@ static void test_mains(const unsigned char *s, size_t len)
 	CHECK(f.aux_mv == 12886);
 	CHECK(f.charge_raw == 15 && f.discharge_raw == 0);
 	CHECK(f.fw_major == 3 && f.fw_minor == 7);
+}
+
+/* Regression: a full pack above 16 V was rejected as implausible. */
+static void test_fullpack(const unsigned char *a, size_t alen,
+	const unsigned char *b, size_t blen)
+{
+	us3000_frame_t	f;
+	unsigned char	x[64];
+
+	CHECK(alen == 64 && blen == 64);
+	CHECK(us3000_frame_decode(a, alen, &f) == US3000_OK);
+	CHECK(f.charge == 100 && f.pack_mv == 16001);
+	CHECK(f.cell_mv[0] == 3986 && f.cell_mv[1] == 3981);
+	CHECK(f.cell_mv[2] == 3977 && f.cell_mv[3] == 3980);
+
+	CHECK(us3000_frame_decode(b, blen, &f) == US3000_OK);
+	CHECK(f.charge == 95 && f.pack_mv == 16357);
+	CHECK(f.cell_mv[0] == 4073 && f.cell_mv[1] == 4070);
+	CHECK(f.cell_mv[2] == 4068 && f.cell_mv[3] == 4068);
+
+	/* Still rejected: a pack of 19 V (cells no longer add up either). */
+	memcpy(x, b, 64); x[33] = 0x4a; x[34] = 0x38;
+	CHECK(us3000_frame_decode(x, 64, &f) == US3000_ERR_IMPLAUSIBLE);
 }
 
 static void test_rejects(const unsigned char *s)
@@ -176,18 +201,21 @@ static void test_lb(const unsigned char *s)
 
 int main(int argc, char **argv)
 {
-	unsigned char	s[256], m[256];
-	size_t		len, mlen;
+	unsigned char	s[256], m[256], p1[256], p2[256];
+	size_t		len, mlen, p1len, p2len;
 
-	if (argc != 3) {
-		fprintf(stderr, "usage: %s battery-fixture.hex mains-fixture.hex\n", argv[0]);
+	if (argc != 5) {
+		fprintf(stderr, "usage: %s battery.hex mains.hex fullpack-16v.hex fullpack-16v4.hex\n", argv[0]);
 		return 2;
 	}
 	len = load_fixture(argv[1], s, sizeof(s));
 	mlen = load_fixture(argv[2], m, sizeof(m));
+	p1len = load_fixture(argv[3], p1, sizeof(p1));
+	p2len = load_fixture(argv[4], p2, sizeof(p2));
 
 	test_sample(s, len);
 	test_mains(m, mlen);
+	test_fullpack(p1, p1len, p2, p2len);
 	test_rejects(s);
 	test_rejects(m);
 	test_lb(s);

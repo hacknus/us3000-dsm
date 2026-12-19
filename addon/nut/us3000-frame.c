@@ -7,11 +7,14 @@
 
 /* Sanity bounds. The firmware gate is the primary check; these catch a frame
  * that passes it but doesn't carry the layout we expect, so a misdecode is
- * dropped instead of published. Four LiFePO4 cells: 2.0..4.0 V each. */
+ * dropped instead of published. Four cells of unknown chemistry: the pack
+ * has been seen at 3.2 V and at 4.1 V per cell (16.5 V pack) while charging,
+ * so the bounds cover everything up to a 4.5 V cell. Don't tighten them
+ * to a chemistry's limits: a full battery would then be rejected as noise. */
 #define PACK_MV_MIN	8000
-#define PACK_MV_MAX	16000
+#define PACK_MV_MAX	18500
 #define CELL_MV_MIN	2000
-#define CELL_MV_MAX	4000
+#define CELL_MV_MAX	4600
 #define CELL_SUM_TOLERANCE_MV	800	/* sample: 12937 summed vs 12992 pack */
 
 static unsigned be16(const unsigned char *p)

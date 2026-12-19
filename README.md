@@ -85,8 +85,9 @@ What is and isn't confirmed yet:
   No drain test with a load has been done, so it has only ever been seen at
   100%. If it doesn't fall, low battery is still raised on battery by the voltage
   backstops: pack ≤ 12.0 V, or any cell ≤ 2.9 V. Those limits are informed
-  guesses for four LiFePO4 cells, not measured on this UPS, so under load they
-  may trigger somewhat early or late.
+  guesses (3.0 V and 2.9 V per cell), not measured on this UPS, so under load
+  they may trigger somewhat early or late. The pack's chemistry isn't known:
+  one pack reads 3.2 V per cell, another up to 4.1 V (16.5 V) when full.
 - **Confirmed:** the interrupt IN endpoint is `0x81`. The UPS has a single HID
   interface, and on the test NAS every single-interface USB device lists its IN
   endpoint as `ep_81` in sysfs. If frames ever stop arriving, `battery.charge`
@@ -210,7 +211,9 @@ by `-x us3000_frames`.
   attempts timed out.
 - **Accepted frames.** A frame is accepted only if it starts `71 03`, firmware
   V3.7 appears in both places (`[2]` and `[57..58]`), and the values pass sanity
-  checks: the four cell voltages must add up to the pack voltage. Frames from
+  checks: the four cell voltages must add up to the pack voltage, and the pack must be
+  8–18.5 V with every cell 2.0–4.6 V (a full 16.4 V pack was once rejected by
+  tighter bounds). Frames from
   other firmware versions are logged raw, at most once an hour, and not decoded.
 - **Published values.** `battery.charge` (`[44]`) and `battery.voltage`
   (`[33..34]`, mV). Also, under `experimental.us3000.*`: the four cell
@@ -231,7 +234,8 @@ by `-x us3000_frames`.
   warning is logged and `experimental.us3000.frame.status` reads `stale`. A
   missing frame never raises LB; it also doesn't clear an LB already raised.
   The warning also counts what the reads returned (timeouts, errors, other
-  report IDs). If frames stay away for twice that time, the driver re-opens the
+  report IDs). If no 0x71 frame arrives at all for twice that time (frames that
+  arrive but fail the checks don't count), the driver re-opens the
   USB device, then retries every minute (every 10 minutes after five tries),
   and logs each attempt. A report of another type no longer costs a poll: the
   driver keeps reading, up to four times, until a `0x71` arrives.
