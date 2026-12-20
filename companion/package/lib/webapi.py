@@ -26,7 +26,7 @@ LIVE_KEYS = ["ups.status", "battery.charge", "battery.charge.low", "battery.runt
 PACK_KEYS = ["frame.status", "frame.age", "firmware", "cell1.voltage", "cell2.voltage",
              "cell3.voltage", "cell4.voltage", "input.voltage", "output.voltage",
              "charge.current.raw", "discharge.current.raw", "temperature1", "temperature2",
-             "lb.reason"]
+             "lb.reason", "byte43", "byte44"]
 # What the app offers; us3000-ctl has the final say and refuses anything else.
 CONTROL_CMDS = {"beeper.enable", "beeper.disable", "beeper.mute",
                 "test.battery.start.quick", "test.battery.start.deep", "test.battery.stop"}

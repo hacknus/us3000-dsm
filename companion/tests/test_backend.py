@@ -301,6 +301,8 @@ check(e and e["ready"] and 0.75 <= e["rate_per_min"] <= 1.05, "estimate: drain r
 check(e and 70 * 60 <= e["to_low"] <= 95 * 60 and e["to_empty"] > e["to_low"],
       "estimate: time to LB and to empty (%s)" % e)
 check(body["live"]["experimental.us3000.cell1.voltage"] == "3.301", "status passes vendor-report vars")
+check(body["live"]["experimental.us3000.byte43"] == "98" and body["live"]["experimental.us3000.byte44"] == "95",
+      "status passes the byte 43/44 vars the pack card shows")
 ucore.nut_list_vars = lambda: pack_ups("OL", chg)
 code, body = webapi.handle({"action": "status"}, pdb, now=pclock.t)
 check(body["estimate"] is None, "no estimate on mains")
