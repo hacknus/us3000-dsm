@@ -33,15 +33,15 @@
 #define US3000_OFF_DIS_CUR	32	/* discharge current, unit unknown: 0..10 on battery, 0 on mains */
 #define US3000_OFF_PACK_MV	33	/* BE u16, battery pack mV */
 #define US3000_OFF_CELL_MV	35	/* 4 x BE u16, cell mV (3.2 V..4.1 V seen) */
-#define US3000_OFF_RAW43	43	/* unknown, 0..100 so far: follows the pack voltage? (88 at 16.0 V, 100 at 16.5 V) */
-#define US3000_OFF_CHARGE	44	/* battery charge, %? Read 100 for hours at 16.0..16.5 V, then 95; may not be a live charge */
+#define US3000_OFF_RAW43	43	/* charge %, most likely: a function of the pack voltage (0 at 3.2 V/cell, 88 at 4.0, 98 at 4.07, 100 from 4.09) */
+#define US3000_OFF_CHARGE	44	/* NOT a live charge: 100 with empty cells (3.2 V), 100 at 4.1 V, then 95 for hours. Default source of .charge in the decoder; the driver picks [43] */
 #define US3000_OFF_FW_VER	57	/* [57]=major, [58]=minor: 03 07 on V3.7 */
 
 typedef struct {
 	unsigned	fw_major, fw_minor;	/* from [57..58] */
 	unsigned	fw_minor_hdr;		/* from [2] */
 	unsigned	charge;			/* % */
-	unsigned	raw43;			/* [43], published as experimental.us3000.byte43 */
+	unsigned	raw43, raw44;		/* [43] and [44], published as experimental.us3000.byte43/byte44 */
 	unsigned	pack_mv;
 	unsigned	cell_mv[US3000_CELLS];
 	unsigned	aux_mv;

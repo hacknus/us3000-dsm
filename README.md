@@ -79,12 +79,13 @@ once a second. The bundled driver is now patched to read it (see
 What is and isn't confirmed yet:
 
 - **Confirmed** from two captures without load, one on battery and one on mains:
-  the frame layout, the charge byte reading 100% on a full battery, and the pack
-  and cell voltages (the cells add up to the pack in both).
+  the frame layout and the pack and cell voltages (the cells add up to the pack
+  in both). Those packs were not full, as first assumed: cells at 3.2 V with a
+  charge current on mains is an empty pack being charged.
 - **Not confirmed:** that the charge byte actually falls as the battery drains.
-  No drain test with a load has been done, so it has only ever been seen at
-  100%. If it doesn't fall, low battery is still raised on battery by the voltage
-  backstops: pack ≤ 12.0 V, or any cell ≤ 2.9 V. Those limits are informed
+  No drain test with a load has been done. The charge comes from byte `[43]`,
+  which follows the pack voltage (see below). If it doesn't fall on a drain,
+  low battery is still raised on battery by the voltage backstops: pack ≤ 12.0 V, or any cell ≤ 2.9 V. Those limits are informed
   guesses (3.0 V and 2.9 V per cell), not measured on this UPS, so under load
   they may trigger somewhat early or late. The pack's chemistry isn't known:
   one pack reads 3.2 V per cell, another up to 4.1 V (16.5 V) when full.
@@ -215,7 +216,7 @@ by `-x us3000_frames`.
   8–18.5 V with every cell 2.0–4.6 V (a full 16.4 V pack was once rejected by
   tighter bounds). Frames from
   other firmware versions are logged raw, at most once an hour, and not decoded.
-- **Published values.** `battery.charge` (`[44]`) and `battery.voltage`
+- **Published values.** `battery.charge` (`[43]`, see below) and `battery.voltage`
   (`[33..34]`, mV). Also, under `experimental.us3000.*`: the four cell
   voltages, the DC input voltage (`[16..17]`, about 12.5 V on mains and 0.3 V on
   battery), a second battery-rail voltage (it tracks the pack, so it isn't the 12 V output, despite the variable name `output.voltage`), two temperatures, raw charge (`[30]`) and
@@ -223,13 +224,16 @@ by `-x us3000_frames`.
   frame's status and age. The standard field's 0% is never published. The
   field map comes from two captures without load, one on battery and one on
   mains (`addon/tests/fixtures/`).
-- **Which byte is the charge?** Unknown. The driver publishes `[44]` as
-  `battery.charge`, but on a real pack it read 100 for hours at 16.0–16.5 V and
-  then 95 for 5 hours, which doesn't look like a live charge. Byte `[43]` moved
-  with the pack voltage instead (88 at 16.0 V, 100 at 16.5 V, 98 at 16.4 V).
-  Addon 1.3.3 also publishes both as `experimental.us3000.byte43` / `byte44`,
-  and the companion records them (table under **Battery pack**), so a drain with
-  a load can show which one falls. The cells are 18650 Li-ion (4.2 V full).
+- **Which byte is the charge?** Probably `[43]`, as of addon 1.3.4 (not yet
+  checked against a drain test). Over 11 frames it follows the pack voltage
+  (per cell: 3.2 V → 0, 3.98 V → 88, 4.07 V → 98, 4.09 V and up → 100; a linear
+  map of `(cell − 3.2 V) / 0.9 V` predicts all of them within about one point),
+  so it is a gauge computed from the voltage. `[44]` is not a live charge: it
+  read 100 on an empty pack (cells 3.2 V), 100 at 4.1 V per cell, then 95 for
+  hours. `us3000_charge_byte=44` switches back. Both bytes are published as
+  `experimental.us3000.byte43` / `byte44` and recorded by the companion. A
+  voltage-derived charge reads high while charging and sags under load, so
+  treat it as an estimate; the pack is 18650 Li-ion (4.2 V full).
 - **Low battery.** LB is set only **on battery** (from the standard status
   report). It triggers at charge ≤ `battery.charge.low`, at a pack voltage
   ≤ 12.0 V, or at any cell ≤ 2.9 V. The voltage limits are a backstop against a

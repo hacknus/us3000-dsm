@@ -40,10 +40,10 @@ index 4a916a6..4c4897c 100644
  
  /*
 diff --git a/drivers/usbhid-ups.c b/drivers/usbhid-ups.c
-index b08b0d5..ce083bd 100644
+index b08b0d5..7de42e8 100644
 --- a/drivers/usbhid-ups.c
 +++ b/drivers/usbhid-ups.c
-@@ -268,6 +268,360 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
+@@ -268,6 +268,372 @@ static int callback(hid_dev_handle_t argudev, HIDDevice_t *arghd,
  static double interval(void);
  #endif
  
@@ -68,6 +68,7 @@ index b08b0d5..ce083bd 100644
 +
 +static int	us3000_active = 0;		/* -x us3000_frames, on a 2b89 device */
 +static int	us3000_layout_known = 0;	/* TB variant: the decoded layout applies */
++static int	us3000_charge_byte = 43;	/* which frame byte is battery.charge */
 +static long	us3000_stale_timeout = 10;	/* seconds without a valid frame -> stale */
 +static us3000_lb_cfg_t	us3000_lb_cfg = { 20, 12000, 2900 };
 +static us3000_lb_state_t	us3000_lb_state = { 0, NULL };
@@ -131,6 +132,8 @@ index b08b0d5..ce083bd 100644
 +
 +	rc = us3000_frame_decode(buf, len, &f);
 +	if (rc == US3000_OK) {
++		if (us3000_charge_byte == 43)
++			f.charge = f.raw43;
 +		us3000_last = f;
 +		time(&us3000_last_ok);
 +		us3000_frames_ok++;
@@ -276,7 +279,7 @@ index b08b0d5..ce083bd 100644
 +		dstate_setinfo("experimental.us3000.discharge.current.raw", "%u", f->discharge_raw);
 +		/* Which of these two is the live charge isn't known yet: log both. */
 +		dstate_setinfo("experimental.us3000.byte43", "%u", f->raw43);
-+		dstate_setinfo("experimental.us3000.byte44", "%u", f->charge);
++		dstate_setinfo("experimental.us3000.byte44", "%u", f->raw44);
 +		dstate_setinfo("experimental.us3000.firmware", "%u.%u", f->fw_major, f->fw_minor);
 +		dstate_setinfo("experimental.us3000.frame.status", "ok");
 +		if (us3000_stale_logged) {
@@ -378,6 +381,15 @@ index b08b0d5..ce083bd 100644
 +			curDevice.Product ? curDevice.Product : "?");
 +	}
 +
++	val = getval("us3000_charge_byte");
++	if (val) {
++		if (str_to_long(val, &l, 10) && (l == 43 || l == 44))
++			us3000_charge_byte = (int)l;
++		else
++			upslogx(LOG_WARNING, "us3000: invalid us3000_charge_byte '%s', using %d",
++				val, us3000_charge_byte);
++	}
++
 +	val = getval("us3000_stale_timeout");
 +	if (val) {
 +		if (str_to_long(val, &l, 10) && l >= 3 && l <= 300)
@@ -395,22 +407,24 @@ index b08b0d5..ce083bd 100644
 +	if (!getval("interruptsize"))
 +		interrupt_size = US3000_FRAME_LEN;
 +
-+	upslogx(LOG_INFO, "us3000: reading vendor report 0x71 (%s), stale after %ld s, "
++	upslogx(LOG_INFO, "us3000: reading vendor report 0x71 (%s), charge from byte %d, stale after %ld s, "
 +		"LB on battery at charge <= battery.charge.low, pack <= %.2f V or a cell <= %.2f V",
 +		us3000_layout_known ? "TB layout V3.7" : "unknown variant: raw logging only",
-+		us3000_stale_timeout, us3000_lb_cfg.lb_pack_mv / 1000.0, us3000_lb_cfg.lb_cell_mv / 1000.0);
++		us3000_charge_byte, us3000_stale_timeout, us3000_lb_cfg.lb_pack_mv / 1000.0, us3000_lb_cfg.lb_cell_mv / 1000.0);
 +}
 +
  /* global variables */
  HIDDesc_t	*pDesc = NULL;		/* parsed Report Descriptor */
  reportbuf_t	*reportbuf = NULL;	/* buffer for most recent reports */
-@@ -1365,6 +1719,15 @@ void upsdrv_makevartable(void)
+@@ -1365,6 +1731,17 @@ void upsdrv_makevartable(void)
  		"Don't use polling, only use interrupt pipe");
  	addvar(VAR_VALUE, "interruptsize",
  		"Number of bytes to read from interrupt pipe");
 +	/* us3000-dsm */
 +	addvar(VAR_FLAG, "us3000_frames",
 +		"UGREEN US3000: take battery.charge from vendor report 0x71 and derive LB from it");
++	addvar(VAR_VALUE, "us3000_charge_byte",
++		"UGREEN US3000: frame byte to use as battery.charge, 43 (default, follows the pack voltage) or 44");
 +	addvar(VAR_VALUE, "us3000_stale_timeout",
 +		"UGREEN US3000: seconds without a valid 0x71 frame before battery.charge is withheld (default 10)");
 +	addvar(VAR_VALUE, "us3000_lb_voltage",
@@ -420,7 +434,7 @@ index b08b0d5..ce083bd 100644
  	addvar(VAR_VALUE, HU_VAR_WAITBEFORERECONNECT,
  		"Seconds to wait before trying to reconnect");
  
-@@ -1474,6 +1837,7 @@ void upsdrv_updateinfo(void)
+@@ -1474,6 +1851,7 @@ void upsdrv_updateinfo(void)
  	} else {
  		evtCount = 0;
  		upsdebugx(1, "Not using interrupt pipe...");
@@ -428,7 +442,7 @@ index b08b0d5..ce083bd 100644
  	}
  
  	/* Process pending events (HID notifications on Interrupt pipe) */
-@@ -1539,7 +1903,20 @@ void upsdrv_updateinfo(void)
+@@ -1539,7 +1917,20 @@ void upsdrv_updateinfo(void)
  			return;
  	}
  
@@ -450,7 +464,7 @@ index b08b0d5..ce083bd 100644
  	buzzmode_commit();
  	status_commit();
  
-@@ -1566,6 +1943,18 @@ void upsdrv_initinfo(void)
+@@ -1566,6 +1957,18 @@ void upsdrv_initinfo(void)
  		analyze_mapping_usage();
  	}
  
@@ -469,7 +483,7 @@ index b08b0d5..ce083bd 100644
  	if (!ups_status)
  		upslogx(LOG_WARNING, "%s: No flag bits for 'ups.status' were explicitly reported; "
  			"it is possible a wrong 'subdriver' option was requested or detected "
-@@ -1816,6 +2205,8 @@ void upsdrv_initups(void)
+@@ -1816,6 +2219,8 @@ void upsdrv_initups(void)
  		hd->Vendor ? hd->Vendor : "unknown",
  		hd->Product ? hd->Product : "unknown");
  
@@ -478,7 +492,7 @@ index b08b0d5..ce083bd 100644
  	/* Later activate the relatively cosmetic tweaks */
  
  	/* Activate Cyberpower/APC tweaks */
-@@ -3130,6 +3521,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
+@@ -3130,6 +3535,15 @@ static int ups_infoval_set(hid_info_t *item, double value)
  	const char	*nutvalue = NULL;
  	const char	*pType = (nut_debug_level > 0 && item->hiddata) ? HIDDataType(item->hiddata) : NULL;
  

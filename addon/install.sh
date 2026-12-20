@@ -44,7 +44,7 @@ case "${1}" in
 esac
 ROOT="${RR_TMPROOT:-${DEFAULT_ROOT}}"   # override only for testing
 HERE="$(cd "$(dirname "${0}")" && pwd)"
-ADDON_VERSION="1.3.3"
+ADDON_VERSION="1.3.4"
 VID="2b89"
 PIDS="ffff 3245"
 MARK="rr-addon:us3000 wrapper"

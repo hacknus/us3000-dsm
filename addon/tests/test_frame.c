@@ -73,6 +73,7 @@ static void test_mains(const unsigned char *s, size_t len)
 	CHECK(us3000_frame_decode(s, len, &f) == US3000_OK);
 	CHECK(f.charge == 100);
 	CHECK(f.pack_mv == 12825);
+	CHECK(f.raw43 == 0 && f.raw44 == 100);	/* empty pack: only [44] says 100 */
 	CHECK(f.cell_mv[0] == 3196 && f.cell_mv[1] == 3190);
 	CHECK(f.cell_mv[2] == 3193 && f.cell_mv[3] == 3192);
 	CHECK(f.in_mv == 12467 && f.in2_mv == 12405);
@@ -90,16 +91,18 @@ static void test_fullpack(const unsigned char *a, size_t alen,
 
 	CHECK(alen == 64 && blen == 64);
 	CHECK(us3000_frame_decode(a, alen, &f) == US3000_OK);
-	CHECK(f.charge == 100 && f.raw43 == 88 && f.pack_mv == 16001);
+	CHECK(f.charge == 100 && f.raw43 == 88 && f.raw44 == 100 && f.pack_mv == 16001);
 	CHECK(f.cell_mv[0] == 3986 && f.cell_mv[1] == 3981);
 	CHECK(f.cell_mv[2] == 3977 && f.cell_mv[3] == 3980);
 
 	CHECK(us3000_frame_decode(b, blen, &f) == US3000_OK);
-	CHECK(f.charge == 95 && f.raw43 == 98 && f.pack_mv == 16357);
+	CHECK(f.charge == 95 && f.raw43 == 98 && f.raw44 == 95 && f.pack_mv == 16357);
 	CHECK(f.cell_mv[0] == 4073 && f.cell_mv[1] == 4070);
 	CHECK(f.cell_mv[2] == 4068 && f.cell_mv[3] == 4068);
 
 	/* Still rejected: a pack of 19 V (cells no longer add up either). */
+	memcpy(x, b, 64); x[43] = 101;
+	CHECK(us3000_frame_decode(x, 64, &f) == US3000_ERR_IMPLAUSIBLE);
 	memcpy(x, b, 64); x[33] = 0x4a; x[34] = 0x38;
 	CHECK(us3000_frame_decode(x, 64, &f) == US3000_ERR_IMPLAUSIBLE);
 }
