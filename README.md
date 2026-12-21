@@ -224,16 +224,18 @@ by `-x us3000_frames`.
   frame's status and age. The standard field's 0% is never published. The
   field map comes from two captures without load, one on battery and one on
   mains (`addon/tests/fixtures/`).
-- **Which byte is the charge?** Probably `[43]`, as of addon 1.3.4 (not yet
-  checked against a drain test). Over 11 frames it follows the pack voltage
-  (per cell: 3.2 V → 0, 3.98 V → 88, 4.07 V → 98, 4.09 V and up → 100; a linear
-  map of `(cell − 3.2 V) / 0.9 V` predicts all of them within about one point),
-  so it is a gauge computed from the voltage. `[44]` is not a live charge: it
-  read 100 on an empty pack (cells 3.2 V), 100 at 4.1 V per cell, then 95 for
-  hours. `us3000_charge_byte=44` switches back. Both bytes are published as
-  `experimental.us3000.byte43` / `byte44` and recorded by the companion. A
-  voltage-derived charge reads high while charging and sags under load, so
-  treat it as an estimate; the pack is 18650 Li-ion (4.2 V full).
+- **Which byte is the charge?** Probably `[43]`, as of addon 1.3.4 (checked
+  against short drains with a NAS as the load, not a full one). At rest it tracks
+  the pack voltage (per cell: 3.2 V → 0, 3.98 V → 88, 4.07 V → 98, 4.09 V and up
+  → 100). On battery it fell from 94 to 90 in 6.4 minutes while the cells lost
+  only 18 mV, twice as fast as that voltage curve says, so it is not simply
+  computed from the voltage: more likely a fuel gauge that also counts current
+  (about 0.6 % per minute at roughly 19 W, so about 160 minutes from full).
+  `[44]` is not a live charge: it read 100 on an empty pack (cells 3.2 V), 100
+  at 4.1 V per cell, then 95 for hours, and stayed at 95 through a drain.
+  `us3000_charge_byte=44` switches back. Both bytes are published as
+  `experimental.us3000.byte43` / `byte44` and recorded by the companion. The
+  pack is 18650 Li-ion (4.2 V full).
 - **Currents.** Charge `[30]` and discharge `[31..32]` (a big-endian pair, so
   it can't wrap at 255) are in raw units. The unit is estimated at about
   **10 mA**: a DS220+ on battery reads 100–250 (mostly 160–180), i.e. 1–2.5 A,
