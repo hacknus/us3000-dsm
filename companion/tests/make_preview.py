@@ -33,11 +33,14 @@ while t <= now:
         st, vin = "OL DISCHRG" + (" CHRG" if charge < 100 else ""), 12.0 + random.uniform(-0.05, 0.05)
     cell = 3.3 + 0.009 * charge + random.uniform(-0.002, 0.002)   # 18650 Li-ion: ~3.3 V empty, 4.2 V full
     con.execute("INSERT INTO samples(ts, status, charge, runtime, vin, vout, load, vbat, vdc, "
-                "cell_min, cell_max, chg, dis, temp, b43, b44) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "cell_min, cell_max, chg, dis, temp, b43, b44, c1, c2, c3, c4, t1, t2) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (t, st, round(charge), None, vin, 12.0, 1 + (1 if math.sin(t / 7200) > 0.9 else 0),
                  round(4 * cell, 3), 0.26 if ob else 12.47, round(cell - 0.004, 3), round(cell + 0.003, 3),
                  0 if ob else (15 if charge < 100 else 1), 10 if ob else 0, 27 if ob else 25,
-                 round(charge), round(charge) if charge < 100 else 95))
+                 round(charge), round(charge) if charge < 100 else 95,
+                 round(cell + 0.003, 3), round(cell - 0.004, 3), round(cell, 3), round(cell - 0.001, 3),
+                 (27 if ob else 25) + random.uniform(-0.5, 0.5), (33 if ob else 30) + random.uniform(-0.5, 0.5)))
     t += 300 if not ob else 30
 for o in outs:
     end = o[0] + o[1] * 60
@@ -80,7 +83,9 @@ ucore.nut_list_vars = lambda: {"ups.status": "OL DISCHRG", "battery.charge": "95
                                "experimental.us3000.charge.current.raw": "15",
                                "experimental.us3000.discharge.current.raw": "0",
                                "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30",
-                               "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95"}
+                               "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95",
+                               "experimental.us3000.raw20": "867", "experimental.us3000.raw24": "580",
+                               "experimental.us3000.raw28": "11"}
 if os.environ.get("PREVIEW_STATE") == "ob":   # render the on-battery look too
     _live = ucore.nut_list_vars()
     _live.update({"ups.status": "OB DISCHRG", "battery.charge": "34", "battery.runtime": "540",
@@ -90,7 +95,7 @@ if os.environ.get("PREVIEW_STATE") == "ob":   # render the on-battery look too
                   "experimental.us3000.byte43": "34", "experimental.us3000.byte44": "34",
                   "experimental.us3000.input.voltage": "0.26",
                   "experimental.us3000.charge.current.raw": "0",
-                  "experimental.us3000.discharge.current.raw": "10"})
+                  "experimental.us3000.discharge.current.raw": "168"})
     # an outage in progress, so the time-left estimate shows
     con.execute("INSERT INTO outages(start_ts, start_charge, min_charge) VALUES(?, 100, 34)", (now - 1980,))
     con.executemany("INSERT OR REPLACE INTO samples(ts, status, charge) VALUES(?, 'OB DISCHRG', ?)",

@@ -26,7 +26,7 @@ LIVE_KEYS = ["ups.status", "battery.charge", "battery.charge.low", "battery.runt
 PACK_KEYS = ["frame.status", "frame.age", "firmware", "cell1.voltage", "cell2.voltage",
              "cell3.voltage", "cell4.voltage", "input.voltage", "output.voltage",
              "charge.current.raw", "discharge.current.raw", "temperature1", "temperature2",
-             "lb.reason", "byte43", "byte44"]
+             "lb.reason", "byte43", "byte44", "raw20", "raw24", "raw28"]
 # What the app offers; us3000-ctl has the final say and refuses anything else.
 CONTROL_CMDS = {"beeper.enable", "beeper.disable", "beeper.mute",
                 "test.battery.start.quick", "test.battery.start.deep", "test.battery.stop"}
@@ -105,7 +105,8 @@ def history(con, now, rng):
     # until then this read-only connection may not see them.
     have = {r[1] for r in con.execute("PRAGMA table_info(samples)")}
     agg = {"vbat": "AVG", "vdc": "AVG", "cell_min": "MIN", "cell_max": "MAX",
-           "chg": "AVG", "dis": "AVG", "temp": "AVG", "b43": "AVG", "b44": "AVG"}
+           "chg": "AVG", "dis": "AVG", "temp": "AVG", "b43": "AVG", "b44": "AVG",
+           "c1": "AVG", "c2": "AVG", "c3": "AVG", "c4": "AVG", "t1": "AVG", "t2": "AVG"}
     pack_sql = "".join("%s(%s) AS %s, " % (f, c, c) if c in have else "NULL AS %s, " % c
                        for c, f in agg.items())
     rows = con.execute(

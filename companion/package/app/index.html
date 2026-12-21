@@ -65,14 +65,17 @@
         <div><dt>DC input</dt><dd id="pk-vdc">–</dd></div>
         <div><dt>Battery rail <span class="tag" title="Tracks the pack voltage (about 60-90 mV above it), so it is not the 12 V output to the NAS">≈ pack</span></dt><dd id="pk-vout">–</dd></div>
         <div><dt>Temperature</dt><dd id="pk-temp">–</dd></div>
-        <div><dt>Charging <span class="tag" title="Raw reading; the unit is not known yet">raw</span></dt><dd id="pk-chg">–</dd></div>
-        <div><dt>Discharging <span class="tag" title="Raw reading; the unit is not known yet">raw</span></dt><dd id="pk-dis">–</dd></div>
+        <div><dt>Charging <span class="tag" title="Raw reading, estimated at about 10 mA per unit (a DS220+ reads 100-250 on battery)">raw</span></dt><dd id="pk-chg">–</dd></div>
+        <div><dt>Discharging <span class="tag" title="Raw reading, estimated at about 10 mA per unit (a DS220+ reads 100-250 on battery)">raw</span></dt><dd id="pk-dis">–</dd></div>
         <div><dt>Byte 43 <span class="tag" title="Unknown byte of the vendor report, logged to find out which one is the real charge">raw</span></dt><dd id="pk-b43">–</dd></div>
         <div><dt>Byte 44 <span class="tag" title="The byte the driver reports as battery.charge; it may not be the live charge">raw</span></dt><dd id="pk-b44">–</dd></div>
+        <div><dt>Field 20-21 <span class="tag" title="Unidentified; rises with the NAS load (a current in mA?)">raw</span></dt><dd id="pk-r20">–</dd></div>
+        <div><dt>Field 24-25 <span class="tag" title="Unidentified; rises with the NAS load, about 0.68x field 20-21 (a current in mA?)">raw</span></dt><dd id="pk-r24">–</dd></div>
+        <div><dt>Field 28 <span class="tag" title="Unidentified; 0 with no load, 11-14 with a NAS (watts?)">raw</span></dt><dd id="pk-r28">–</dd></div>
       </dl>
       <div class="cells" id="cells" aria-label="Cell voltages"></div>
     </div>
-    <p class="note" id="pack-note">Currents are shown as the UPS reports them; their unit isn't known yet.
+    <p class="note" id="pack-note">Currents are shown as the UPS reports them, with an estimate of about 10 mA per unit.
       Bytes 43 and 44 are logged to find out which one is the real charge (see the table).
       Cells are 18650 Li-ion: 4.2 V full, about 3.0 V empty, low-battery backstop at 2.9 V.</p>
   </section>
@@ -145,8 +148,18 @@
     </div>
     <div class="chart-block">
       <div class="chart-title"><h3>Cell voltage (V)</h3>
-        <span class="legend"><span class="key s1"></span>Lowest cell <span class="key s2"></span>Highest cell</span></div>
+        <span class="legend"><span class="key s1"></span>Cell 1 <span class="key s2"></span>Cell 2
+          <span class="key s3"></span>Cell 3 <span class="key s4"></span>Cell 4</span>
+        <button class="linkbtn" data-table="cells">Table</button></div>
       <div class="chart" id="chart-cells"></div>
+      <div class="table-wrap" id="table-cells" hidden></div>
+    </div>
+    <div class="chart-block">
+      <div class="chart-title"><h3>Temperature (°C)</h3>
+        <span class="legend"><span class="key s1"></span>Sensor 1 <span class="key s2"></span>Sensor 2</span>
+        <button class="linkbtn" data-table="temp">Table</button></div>
+      <div class="chart" id="chart-temp"></div>
+      <div class="table-wrap" id="table-temp" hidden></div>
     </div>
     <div class="chart-block">
       <div class="chart-title"><h3>Current (raw, unit unknown)</h3>

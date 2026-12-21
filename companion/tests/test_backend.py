@@ -260,7 +260,9 @@ def pack_ups(status, charge, fs="ok", pack="13.20"):
               "experimental.us3000.charge.current.raw": "0",
               "experimental.us3000.discharge.current.raw": "10",
               "experimental.us3000.temperature1": "25", "experimental.us3000.temperature2": "30",
-              "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95"})
+              "experimental.us3000.byte43": "98", "experimental.us3000.byte44": "95",
+              "experimental.us3000.raw20": "867", "experimental.us3000.raw24": "580",
+              "experimental.us3000.raw28": "11"})
     for i, mv in enumerate(("3.301", "3.295", "3.299", "3.298")):
         v["experimental.us3000.cell%d.voltage" % (i + 1)] = mv
     return v
@@ -269,7 +271,9 @@ def pack_ups(status, charge, fs="ok", pack="13.20"):
 check(ucore.pack_of(pack_ups("OB", 90, fs="stale"))["vbat"] is None, "stale frames are not recorded")
 p = ucore.pack_of(pack_ups("OB", 90))
 check(p["vbat"] == 13.2 and p["cell_min"] == 3.295 and p["cell_max"] == 3.301 and p["temp"] == 30
-      and p["dis"] == 10 and p["vdc"] == 0.26 and p["b43"] == 98 and p["b44"] == 95,
+      and p["dis"] == 10 and p["vdc"] == 0.26 and p["b43"] == 98 and p["b44"] == 95
+      and (p["c1"], p["c2"], p["c3"], p["c4"]) == (3.301, 3.295, 3.299, 3.298)
+      and (p["t1"], p["t2"]) == (25, 30),
       "pack_of reads the vendor-report vars: %s" % p)
 
 pdb = os.path.join(tmp, "pack.db")
@@ -285,8 +289,10 @@ for i in range(10):       # 10 min on battery, 1 % per minute
 seq.append((30, pack_ups("OB", chg, fs="stale")))
 seq.append((30, pack_ups("OB", chg)))
 run(c5, pclock, seq)
-row = con.execute("SELECT vbat, cell_min, dis FROM samples WHERE vbat IS NOT NULL ORDER BY ts DESC LIMIT 1").fetchone()
+row = con.execute("SELECT vbat, cell_min, dis, c1, c4, t1, t2 FROM samples WHERE vbat IS NOT NULL ORDER BY ts DESC LIMIT 1").fetchone()
 check(row is not None and row["cell_min"] == 3.295 and row["dis"] == 10, "collector stores pack readings")
+check(row["c1"] == 3.301 and row["c4"] == 3.298 and row["t1"] == 25 and row["t2"] == 30,
+      "collector stores each cell and each temperature sensor")
 kinds = [(r["kind"], r["detail"]) for r in con.execute(
     "SELECT kind, detail FROM events WHERE kind LIKE 'BATTERY_REPORT%' ORDER BY id")]
 check([k for k, _ in kinds] == ["BATTERY_REPORT_OK", "BATTERY_REPORT_LOST", "BATTERY_REPORT_OK"],
@@ -303,6 +309,8 @@ check(e and 70 * 60 <= e["to_low"] <= 95 * 60 and e["to_empty"] > e["to_low"],
 check(body["live"]["experimental.us3000.cell1.voltage"] == "3.301", "status passes vendor-report vars")
 check(body["live"]["experimental.us3000.byte43"] == "98" and body["live"]["experimental.us3000.byte44"] == "95",
       "status passes the byte 43/44 vars the pack card shows")
+check(body["live"]["experimental.us3000.raw20"] == "867" and body["live"]["experimental.us3000.raw28"] == "11",
+      "status passes the unidentified raw fields")
 ucore.nut_list_vars = lambda: pack_ups("OL", chg)
 code, body = webapi.handle({"action": "status"}, pdb, now=pclock.t)
 check(body["estimate"] is None, "no estimate on mains")

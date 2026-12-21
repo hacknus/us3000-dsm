@@ -29,8 +29,11 @@
 #define US3000_OFF_AUX_MV	22	/* BE u16, NOT the 12 V output: pack voltage + 60..90 mV in every frame (13.05 V on battery, 12.89 V on mains, 16.4 V on a full pack) */
 #define US3000_OFF_TEMP1	26	/* deg C (medium confidence) */
 #define US3000_OFF_TEMP2	27	/* deg C (medium confidence) */
-#define US3000_OFF_CHG_CUR	30	/* charge current, unit unknown: 13..19 on mains, 0 on battery */
-#define US3000_OFF_DIS_CUR	32	/* discharge current, unit unknown: 0..10 on battery, 0 on mains */
+#define US3000_OFF_RAW20	20	/* BE u16, unidentified: 27 with no load, 860..1360 with a NAS on mains; proportional to RAW24 (about 1.43..1.49x, rising with pack voltage): an output-side current in mA? */
+#define US3000_OFF_RAW24	24	/* BE u16, unidentified: 15 with no load, 580..930 with a NAS on mains: a pack-side current in mA? */
+#define US3000_OFF_RAW28	28	/* unidentified: 0 with no load, 11..14 with a NAS on mains: watts? */
+#define US3000_OFF_CHG_CUR	30	/* charge current, about 10 mA per unit (estimate): 15 on an empty pack, 168 at the start of a top-off charge; 0 on battery */
+#define US3000_OFF_DIS_CUR	31	/* BE u16 at [31..32] (a single byte would wrap at 256), about 10 mA per unit (estimate): 10 idle, 100..250 with a DS220+ on battery; 0 on mains */
 #define US3000_OFF_PACK_MV	33	/* BE u16, battery pack mV */
 #define US3000_OFF_CELL_MV	35	/* 4 x BE u16, cell mV (3.2 V..4.1 V seen) */
 #define US3000_OFF_RAW43	43	/* charge %, most likely: a function of the pack voltage (0 at 3.2 V/cell, 88 at 4.0, 98 at 4.07, 100 from 4.09) */
@@ -48,6 +51,7 @@ typedef struct {
 	unsigned	in_mv, in2_mv;
 	unsigned	temp_c[2];
 	unsigned	charge_raw, discharge_raw;
+	unsigned	raw20, raw24, raw28;	/* unidentified, published as experimental.us3000.raw20/24/28 */
 } us3000_frame_t;
 
 enum {

@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 # All come from the vendor report 0x71 (addon 1.3.0+) and stay NULL without it.
 PACK_COLS = (("vbat", "REAL"), ("vdc", "REAL"), ("cell_min", "REAL"),
              ("cell_max", "REAL"), ("chg", "REAL"), ("dis", "REAL"), ("temp", "REAL"),
-             ("b43", "REAL"), ("b44", "REAL"))
+             ("b43", "REAL"), ("b44", "REAL"),
+             ("c1", "REAL"), ("c2", "REAL"), ("c3", "REAL"), ("c4", "REAL"),
+             ("t1", "REAL"), ("t2", "REAL"))
 XP = "experimental.us3000."
 
 
@@ -99,8 +101,8 @@ def pack_of(vars_):
     out = {c: None for c, _ in PACK_COLS}
     if vars_.get(XP + "frame.status") != "ok":
         return out
-    cells = [num(vars_, XP + "cell%d.voltage" % i) for i in range(1, 5)]
-    cells = [c for c in cells if c is not None]
+    per_cell = [num(vars_, XP + "cell%d.voltage" % i) for i in range(1, 5)]
+    cells = [c for c in per_cell if c is not None]
     temps = [t for t in (num(vars_, XP + "temperature1"), num(vars_, XP + "temperature2"))
              if t is not None]
     out.update(vbat=num(vars_, "battery.voltage"), vdc=num(vars_, XP + "input.voltage"),
@@ -108,7 +110,9 @@ def pack_of(vars_):
                chg=num(vars_, XP + "charge.current.raw"),
                dis=num(vars_, XP + "discharge.current.raw"),
                temp=max(temps) if temps else None,
-               b43=num(vars_, XP + "byte43"), b44=num(vars_, XP + "byte44"))
+               b43=num(vars_, XP + "byte43"), b44=num(vars_, XP + "byte44"),
+               c1=per_cell[0], c2=per_cell[1], c3=per_cell[2], c4=per_cell[3],
+               t1=num(vars_, XP + "temperature1"), t2=num(vars_, XP + "temperature2"))
     return out
 
 

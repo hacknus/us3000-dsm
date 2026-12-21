@@ -57,7 +57,10 @@ int us3000_frame_decode(const unsigned char *buf, size_t len, us3000_frame_t *ou
 	out->in_mv = be16(buf + US3000_OFF_IN_MV);
 	out->in2_mv = be16(buf + US3000_OFF_IN2_MV);
 	out->charge_raw = buf[US3000_OFF_CHG_CUR];
-	out->discharge_raw = buf[US3000_OFF_DIS_CUR];
+	out->discharge_raw = be16(buf + US3000_OFF_DIS_CUR);
+	out->raw20 = be16(buf + US3000_OFF_RAW20);
+	out->raw24 = be16(buf + US3000_OFF_RAW24);
+	out->raw28 = buf[US3000_OFF_RAW28];
 
 	if (out->charge > 100 || out->raw43 > 100
 	 || out->pack_mv < PACK_MV_MIN || out->pack_mv > PACK_MV_MAX)

@@ -234,6 +234,22 @@ by `-x us3000_frames`.
   `experimental.us3000.byte43` / `byte44` and recorded by the companion. A
   voltage-derived charge reads high while charging and sags under load, so
   treat it as an estimate; the pack is 18650 Li-ion (4.2 V full).
+- **Currents.** Charge `[30]` and discharge `[31..32]` (a big-endian pair, so
+  it can't wrap at 255) are in raw units. The unit is estimated at about
+  **10 mA**: a DS220+ on battery reads 100–250 (mostly 160–180), i.e. 1–2.5 A,
+  about 26 W at the 16.2 V pack, which fits a NAS with two disks. 10 units idle
+  (0.1 A) and 168 at the start of a top-off charge (1.7 A) fit too. Not
+  confirmed with a meter; a single reading jumps (245, 2, 168, 161, 158 in
+  consecutive minutes), so look at the trend.
+- **Unidentified, load-dependent fields.** `[20..21]` (27 with no load, 860–1360
+  with a NAS on mains), `[24..25]` (15 with no load, 580–930; about 0.68 times
+  the first, the ratio rising with pack voltage) and `[28]` (0 with no load,
+  11–14) all follow the load. They are published as
+  `experimental.us3000.raw20` / `raw24` / `raw28` to be matched against a known
+  load: currents in mA at the 12 V output and on the pack side, and watts, are
+  the guesses. No frame field that is an output voltage has been found; the
+  standard `output.voltage` reads a constant 12.0 (and `input.voltage` 12.0 on
+  mains, 0.0 on battery), probably a real reading at 1 V resolution.
 - **Low battery.** LB is set only **on battery** (from the standard status
   report). It triggers at charge ≤ `battery.charge.low`, at a pack voltage
   ≤ 12.0 V, or at any cell ≤ 2.9 V. The voltage limits are a backstop against a

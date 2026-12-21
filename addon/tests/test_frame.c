@@ -92,11 +92,18 @@ static void test_fullpack(const unsigned char *a, size_t alen,
 	CHECK(alen == 64 && blen == 64);
 	CHECK(us3000_frame_decode(a, alen, &f) == US3000_OK);
 	CHECK(f.charge == 100 && f.raw43 == 88 && f.raw44 == 100 && f.pack_mv == 16001);
+	CHECK(f.raw20 == 860 && f.raw24 == 601 && f.raw28 == 11);
+	CHECK(f.charge_raw == 168);			/* top-off charge */
 	CHECK(f.cell_mv[0] == 3986 && f.cell_mv[1] == 3981);
 	CHECK(f.cell_mv[2] == 3977 && f.cell_mv[3] == 3980);
 
 	CHECK(us3000_frame_decode(b, blen, &f) == US3000_OK);
 	CHECK(f.charge == 95 && f.raw43 == 98 && f.raw44 == 95 && f.pack_mv == 16357);
+	CHECK(f.raw20 == 867 && f.raw24 == 580 && f.raw28 == 11 && f.discharge_raw == 10);
+
+	/* A discharge current above 255 needs the high byte [31]. */
+	memcpy(x, b, 64); x[31] = 0x01; x[32] = 0x2c;
+	CHECK(us3000_frame_decode(x, 64, &f) == US3000_OK && f.discharge_raw == 300);
 	CHECK(f.cell_mv[0] == 4073 && f.cell_mv[1] == 4070);
 	CHECK(f.cell_mv[2] == 4068 && f.cell_mv[3] == 4068);
 

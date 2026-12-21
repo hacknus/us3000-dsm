@@ -134,7 +134,7 @@
     if (lo == null || hi == null) {
       var vals = [];
       pts.forEach(function (p) { opts.series.forEach(function (s) { if (p[s.key] != null) vals.push(p[s.key]); }); });
-      var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals), pad = Math.max((vmax - vmin) * 0.15, 0.5);
+      var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals), pad = Math.max((vmax - vmin) * 0.15, opts.minPad != null ? opts.minPad : 0.5);
       if (lo == null) lo = Math.max(0, vmin - pad);
       if (hi == null) hi = vmax + pad;
     }
@@ -276,6 +276,11 @@
   function fmtV2(v) { return v == null ? "–" : v.toFixed(2) + " V"; }
   function fmtV3(v) { return v == null ? "–" : v.toFixed(3) + " V"; }
   function fmtRaw(v) { return v == null ? "–" : String(Math.round(v)); }
+  // Current readings are raw units of about 10 mA (estimate: a DS220+ on battery reads 100-250,
+  // which is 1-2.5 A, about 25 W at the 16 V pack; the unit is not confirmed).
+  var AMP_PER_RAW = 0.01;
+  function fmtCur(v) { return v == null ? "–" : Math.round(v) + " (≈ " + (v * AMP_PER_RAW).toFixed(2) + " A)"; }
+  function fmtC(v) { return v == null ? "–" : v.toFixed(1) + " °C"; }
 
   // ------------------------------------------------------------ renderers
   function renderStatus(b) {
@@ -328,8 +333,11 @@
     $("pk-vout").textContent = fmtV2(num(v[XP + "output.voltage"]));
     var t1 = num(v[XP + "temperature1"]), t2 = num(v[XP + "temperature2"]);
     $("pk-temp").textContent = t1 == null ? "–" : t1 + " / " + t2 + " °C";
-    $("pk-chg").textContent = fmtRaw(num(v[XP + "charge.current.raw"]));
-    $("pk-dis").textContent = fmtRaw(num(v[XP + "discharge.current.raw"]));
+    $("pk-chg").textContent = fmtCur(num(v[XP + "charge.current.raw"]));
+    $("pk-dis").textContent = fmtCur(num(v[XP + "discharge.current.raw"]));
+    $("pk-r20").textContent = fmtRaw(num(v[XP + "raw20"]));
+    $("pk-r24").textContent = fmtRaw(num(v[XP + "raw24"]));
+    $("pk-r28").textContent = fmtRaw(num(v[XP + "raw28"]));
     $("pk-b43").textContent = fmtRaw(num(v[XP + "byte43"]));
     $("pk-b44").textContent = fmtRaw(num(v[XP + "byte44"]));
     var box = $("cells"); box.innerHTML = "";
@@ -462,25 +470,36 @@
     lineChart($("chart-vbat"), Object.assign({}, common, { label: "Battery pack voltage",
       empty: "No battery-pack readings for this range (they need addon v1.3.0).",
       series: [{ key: "vbat", label: "Pack", color: cssVar("--series-1"), fmt: fmtV2 }] }));
-    lineChart($("chart-cells"), Object.assign({}, common, { label: "Lowest and highest cell voltage",
-      empty: "No cell readings for this range (they need addon v1.3.0).",
-      series: [{ key: "cell_min", label: "Lowest", color: cssVar("--series-1"), fmt: fmtV3 },
-               { key: "cell_max", label: "Highest", color: cssVar("--series-2"), fmt: fmtV3 }] }));
-    lineChart($("chart-current"), Object.assign({}, common, { label: "Charge and discharge current, raw",
+    lineChart($("chart-cells"), Object.assign({}, common, { label: "Cell voltages", minPad: 0.03,
+      empty: "No cell readings for this range (they need addon v1.3.0, per-cell history needs companion 1.3.2).",
+      series: [1, 2, 3, 4].map(function (i) {
+        return { key: "c" + i, label: "Cell " + i, color: cssVar("--series-" + i), fmt: fmtV3 };
+      }) }));
+    lineChart($("chart-temp"), Object.assign({}, common, { label: "Temperatures", minPad: 2,
+      empty: "No temperature readings for this range (they need addon v1.3.0, per-sensor history needs companion 1.3.2).",
+      series: [{ key: "t1", label: "Sensor 1", color: cssVar("--series-1"), fmt: fmtC },
+               { key: "t2", label: "Sensor 2", color: cssVar("--series-2"), fmt: fmtC }] }));
+    lineChart($("chart-current"), Object.assign({}, common, { label: "Charge and discharge current, raw (about 10 mA per unit)",
       empty: "No current readings for this range (they need addon v1.3.0).",
       series: [{ key: "chg", label: "Charging", color: cssVar("--series-1"), fmt: fmtRaw },
                { key: "dis", label: "Discharging", color: cssVar("--series-2"), fmt: fmtRaw }] }));
     state.tables.pack = [[{ label: "Time", fmt: function (r) { return dt(r.t); } },
       { label: "Pack", num: true, fmt: function (r) { return fmtV2(r.vbat); } },
-      { label: "Lowest cell", num: true, fmt: function (r) { return fmtV3(r.cell_min); } },
-      { label: "Highest cell", num: true, fmt: function (r) { return fmtV3(r.cell_max); } },
       { label: "DC input", num: true, fmt: function (r) { return fmtV2(r.vdc); } },
-      { label: "Charging (raw)", num: true, fmt: function (r) { return fmtRaw(r.chg); } },
-      { label: "Discharging (raw)", num: true, fmt: function (r) { return fmtRaw(r.dis); } },
+      { label: "Charging (raw)", num: true, fmt: function (r) { return fmtCur(r.chg); } },
+      { label: "Discharging (raw)", num: true, fmt: function (r) { return fmtCur(r.dis); } },
       { label: "Byte 43", num: true, fmt: function (r) { return fmtRaw(r.b43); } },
       { label: "Byte 44", num: true, fmt: function (r) { return fmtRaw(r.b44); } },
-      { label: "Temp.", num: true, fmt: function (r) { return r.temp == null ? "–" : Math.round(r.temp) + " °C"; } }], h.points];
-    ["charge", "volts", "pack"].forEach(function (k) {
+      ], h.points];
+    state.tables.cells = [[{ label: "Time", fmt: function (r) { return dt(r.t); } },
+      { label: "Cell 1", num: true, fmt: function (r) { return fmtV3(r.c1); } },
+      { label: "Cell 2", num: true, fmt: function (r) { return fmtV3(r.c2); } },
+      { label: "Cell 3", num: true, fmt: function (r) { return fmtV3(r.c3); } },
+      { label: "Cell 4", num: true, fmt: function (r) { return fmtV3(r.c4); } }], h.points];
+    state.tables.temp = [[{ label: "Time", fmt: function (r) { return dt(r.t); } },
+      { label: "Sensor 1", num: true, fmt: function (r) { return fmtC(r.t1); } },
+      { label: "Sensor 2", num: true, fmt: function (r) { return fmtC(r.t2); } }], h.points];
+    ["charge", "volts", "pack", "cells", "temp"].forEach(function (k) {
       var box = $("table-" + k); if (!box.hidden) dataTable(box, state.tables[k][0], state.tables[k][1]);
     });
   }

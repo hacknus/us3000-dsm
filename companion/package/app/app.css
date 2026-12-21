@@ -10,6 +10,8 @@
   --border: rgba(11, 11, 11, 0.10);
   --series-1: #2a78d6;
   --series-2: #eb6834;
+  --series-3: #2a9d5c;
+  --series-4: #8a5cd6;
   --band: rgba(236, 131, 90, 0.16);
   --good: #0ca30c;
   --warning: #fab219;
@@ -28,6 +30,8 @@
     --border: rgba(255, 255, 255, 0.10);
     --series-1: #3987e5;
     --series-2: #d95926;
+    --series-3: #3dbb78;
+    --series-4: #a98aea;
     --band: rgba(236, 131, 90, 0.20);
     --accent-wash: rgba(57, 135, 229, 0.18);
   }
@@ -153,6 +157,7 @@ h3 { font-size: 13px; margin: 0; font-weight: 600; }
 .legend { color: var(--text-secondary); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
 .key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-left: 4px; }
 .key.s1 { background: var(--series-1); } .key.s2 { background: var(--series-2); }
+.key.s3 { background: var(--series-3); } .key.s4 { background: var(--series-4); }
 .key.band { height: 10px; width: 14px; background: var(--band); border: 1px solid var(--axis); }
 .chart { position: relative; width: 100%; min-height: 60px; }
 .chart svg { display: block; width: 100%; overflow: visible; }
