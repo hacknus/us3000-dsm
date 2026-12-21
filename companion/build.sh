@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds dist/us3000-companion-<version>-noarch.spk
 set -e
-VERSION="1.3.3-1"
+VERSION="1.3.4-1"
 R="$(cd "$(dirname "$0")" && pwd)"
 B="${R}/build"
 rm -rf "${B}" && mkdir -p "${B}/spk" "${B}/pkg" "${R}/dist"
@@ -16,6 +16,12 @@ fi
 cp -R "${R}/package/." "${B}/pkg/"
 /bin/python3 -I "${R}/tools/make_icons.py" "${B}/icons"
 mkdir -p "${B}/pkg/app/images" && cp "${B}/icons/images/"*.png "${B}/pkg/app/images/"
+# The page's own files get the version in their URL, so a browser that cached
+# app.js/app.css from an older package fetches the new ones.
+sed -i -e "s|href=\"app.css\"|href=\"app.css?v=${VERSION}\"|" \
+  -e "s|src=\"app.js\"|src=\"app.js?v=${VERSION}\"|" "${B}/pkg/app/index.html"
+grep -q "app.js?v=${VERSION}" "${B}/pkg/app/index.html" && grep -q "app.css?v=${VERSION}" "${B}/pkg/app/index.html" || {
+    echo "version not added to the asset URLs in index.html" >&2; exit 1; }
 find "${B}/pkg" -name __pycache__ -prune -exec rm -rf {} +
 find "${B}/pkg" -type d -exec chmod 755 {} +
 find "${B}/pkg" -type f -exec chmod 644 {} +
